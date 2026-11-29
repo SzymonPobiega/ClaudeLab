@@ -1,0 +1,7 @@
+# Empty workspace, no GitHub access. Good for experiments and quick questions.
+description: Empty sandbox, no repo, no GitHub token
+profile: open
+docker: true
+github_token: null
+resources: { cpus: 2, memory: 4g }
+dind_resources: { cpus: 2, memory: 4g }

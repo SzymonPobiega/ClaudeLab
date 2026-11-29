@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# claude-lab session entrypoint. Runs as root only long enough to set the firewall and fix
+# ownership, then drops to the unprivileged "claude" user for everything else.
+set -euo pipefail
+
+log() { echo "[cl-entrypoint] $*"; }
+
+: "${CL_SESSION:?CL_SESSION is required}"
+CL_PROFILE="${CL_PROFILE:-open}"
+CL_REPO="${CL_REPO:-}"
+CL_BRANCH="${CL_BRANCH:-}"
+CL_SUDO="${CL_SUDO:-0}"
+
+repo_dir_name() { local r="${1%.git}"; echo "${r##*/}"; }
+if [ -n "$CL_REPO" ]; then
+  export CL_WORKDIR="/workspace/$(repo_dir_name "$CL_REPO")"
+else
+  export CL_WORKDIR="/workspace/${CL_SESSION}"
+fi
+
+# 1. Firewall (needs NET_ADMIN; dropped from the bounding set below).
+/usr/local/sbin/cl-firewall "$CL_PROFILE"
+
+# 2. Optional passwordless sudo (e.g. for apt-get). Network capabilities are still dropped.
+if [ "$CL_SUDO" = "1" ]; then
+  echo "claude ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/claude && chmod 0440 /etc/sudoers.d/claude
+else
+  rm -f /etc/sudoers.d/claude
+fi
+
+# 3. Session facts for the hook script and the shell (no secrets except the hook token).
+cat > /etc/cl-session.env <<EOF
+CL_SESSION=${CL_SESSION}
+CL_MANAGER_URL=${CL_MANAGER_URL:-http://session-manager:8080}
+CL_HOOK_TOKEN=${CL_HOOK_TOKEN:-}
+CL_WORKDIR=${CL_WORKDIR}
+EOF
+chmod 0644 /etc/cl-session.env
+
+# 4. Session system prompt: tells Claude where it is and how to deliver work.
+cat > /etc/cl-system-prompt.md <<EOF
+You are running inside an isolated claude-lab session container named "${CL_SESSION}".
+- You have full control of this container; permission prompts are disabled. The container has no access to the home LAN.
+- A private Docker engine is available (DOCKER_HOST=${DOCKER_HOST}); use it freely for databases, brokers (RabbitMQ, SQL Server, PostgreSQL, ...) and Testcontainers. Published ports are reachable at host "docker", not localhost.
+- Work in ${CL_WORKDIR}. Do not push to the default branch. Push to a branch named "claude/${CL_SESSION}/<topic>" and open a pull request with "gh pr create" when the work is ready.
+- The user is not at this machine; they reach you from a browser or phone. When you start a web app or dev server they should look at:
+  1. Bind it to 0.0.0.0 (not localhost) on a fixed port, and make it fail rather than silently move to another port if that one is taken (e.g. Vite: --host 0.0.0.0 --port 5173 --strictPort). Run it in the background so you stay responsive.
+  2. Check with "curl -s localhost:<port>" that your app (not another server) answers on that port.
+  3. Run "cl-preview <port>" and give the user the URL it prints; it also shows the page title it found there.
+  For a port published by a container on the Docker engine, use "cl-preview <port> --docker". "cl-preview --list" shows open previews. Hot reload works through previews.
+- Files the user uploads land in /workspace/uploads/ unless they say otherwise. The user can also clone extra repositories into /workspace/<folder>.
+${CL_EXTRA_INSTRUCTIONS:-}
+EOF
+chmod 0644 /etc/cl-system-prompt.md
+
+# 5. Ownership of volumes (fresh named volumes are root-owned).
+chown claude:claude /workspace "$CLAUDE_CONFIG_DIR" 2>/dev/null || true
+
+# 6. Seed Claude Code config so the first start skips onboarding and trust dialogs.
+CFG="$CLAUDE_CONFIG_DIR/.claude.json"
+if [ ! -s "$CFG" ]; then
+  jq -n --arg dir "$CL_WORKDIR" '{
+      hasCompletedOnboarding: true,
+      bypassPermissionsModeAccepted: true,
+      autoUpdates: false,
+      projects: { ($dir): { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true } }
+    }' > "$CFG"
+  chown claude:claude "$CFG"
+fi
+
+# 7. Drop privileges for everything that follows.
+if [ "$CL_SUDO" = "1" ]; then
+  DROP=(setpriv --reuid=claude --regid=claude --init-groups --bounding-set=-net_admin,-net_raw,-sys_admin --inh-caps=-all)
+else
+  DROP=(setpriv --reuid=claude --regid=claude --init-groups --bounding-set=-all --inh-caps=-all --no-new-privs)
+fi
+as_claude() { env HOME=/home/claude USER=claude "${DROP[@]}" "$@"; }
+
+# 8. Git identity, GitHub auth and first clone (as claude).
+as_claude bash -euo pipefail -c '
+  cd /home/claude
+  git config --global user.name  "${CL_GIT_NAME:-claude-lab ($CL_SESSION)}"
+  git config --global user.email "${CL_GIT_EMAIL:-claude-lab@users.noreply.github.com}"
+  git config --global init.defaultBranch main
+  git config --global --add safe.directory "*"
+  if [ -n "${GH_TOKEN:-}" ]; then gh auth setup-git >/dev/null 2>&1 || true; fi
+  if [ -n "${CL_REPO:-}" ] && [ ! -d "$CL_WORKDIR/.git" ]; then
+    echo "[cl-entrypoint] cloning $CL_REPO into $CL_WORKDIR"
+    case "$CL_REPO" in
+      http*|git@*) url="$CL_REPO" ;;
+      *)           url="https://github.com/$CL_REPO.git" ;;
+    esac
+    git clone ${CL_BRANCH:+--branch "$CL_BRANCH"} "$url" "$CL_WORKDIR"
+  fi
+  mkdir -p "$CL_WORKDIR"
+'
+
+# 9. Claude runs in tmux; ttyd (PID 1 child) serves that tmux over HTTP on 7681.
+as_claude tmux new-session -d -s claude -c "$CL_WORKDIR" /usr/local/bin/cl-start-claude || true
+log "session ${CL_SESSION} ready (profile=${CL_PROFILE}, workdir=${CL_WORKDIR})"
+exec env HOME=/home/claude USER=claude "${DROP[@]}" \
+  ttyd --port 7681 --writable --base-path "/s/${CL_SESSION}" \
+       -t titleFixed="claude: ${CL_SESSION}" -t fontSize=14 \
+       tmux new-session -A -s claude -c "$CL_WORKDIR" /usr/local/bin/cl-start-claude

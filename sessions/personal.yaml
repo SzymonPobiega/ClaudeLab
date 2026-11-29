@@ -1,0 +1,13 @@
+# Template for personal repositories. Override the repo per session from the UI/API:
+#   POST /api/sessions {"template": "personal", "repo": "SzymonPobiega/some-repo", "prompt": "..."}
+description: Personal repo, open internet, Docker available
+repo: SzymonPobiega/claude-lab
+profile: open
+docker: true
+github_token: default          # secrets/github/default.token
+remote_control: true
+git:
+  name: Claude (claude-lab)
+  email: claude-lab@users.noreply.github.com
+resources: { cpus: 4, memory: 8g }
+dind_resources: { cpus: 4, memory: 8g }

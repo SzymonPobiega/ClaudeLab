@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Publishes a port of this session as a web preview the user can open in a browser (tailnet only).
+#   cl-preview 5173            server running in this container (must listen on 0.0.0.0)
+#   cl-preview 8080 --docker   port published by a container started on the session's Docker engine
+#   cl-preview --list
+#   cl-preview --close 5173 [--docker]
+set -euo pipefail
+. /etc/cl-session.env
+
+usage() { sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+call() {
+  curl -sS -m 10 -X POST -H "Authorization: Bearer ${CL_HOOK_TOKEN}" -H 'Content-Type: application/json' \
+    -d "$1" "${CL_MANAGER_URL}/hooks/${CL_SESSION}/previews"
+}
+
+action=open port="" target=session
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --docker) target=docker ;;
+    --list) action=list ;;
+    --close) action=close ;;
+    -h|--help) usage ;;
+    [0-9]*) port="$1" ;;
+    *) echo "unknown argument: $1" >&2; usage 2 ;;
+  esac
+  shift
+done
+
+case "$action" in
+  list)
+    call '{"action":"list"}' | jq -r '.previews[]? | "\(.url)  ->  \(.target):\(.port)"' ;;
+  close)
+    [ -n "$port" ] || usage 2
+    call "$(jq -nc --argjson p "$port" --arg t "$target" '{action:"close",port:$p,target:$t}')" | jq -r '.error // "closed"' ;;
+  open)
+    [ -n "$port" ] || usage 2
+    r=$(call "$(jq -nc --argjson p "$port" --arg t "$target" '{action:"open",port:$p,target:$t}')")
+    if [ "$(jq -r '.error // empty' <<<"$r")" != "" ]; then echo "error: $(jq -r .error <<<"$r")" >&2; exit 1; fi
+    echo "Preview: $(jq -r .url <<<"$r")"
+    if [ "$(jq -r .listening <<<"$r")" = "true" ]; then
+      host=127.0.0.1; [ "$target" = docker ] && host=docker
+      title=$(curl -s -m 5 -L "http://$host:$port/" 2>/dev/null | tr '\n' ' ' | grep -o -i '<title>[^<]*</title>' | head -1 | sed -E 's/<[^>]+>//g')
+      echo "Serving: ${title:-"(no HTML title; check it is the right app with curl -s http://$host:$port/)"}"
+    else
+      if [ "$target" = docker ]; then
+        echo "warning: nothing is listening on docker:$port yet (publish the container port, e.g. -p $port:$port)." >&2
+      else
+        echo "warning: nothing is listening on 0.0.0.0:$port yet. Start the server bound to 0.0.0.0 (e.g. --host 0.0.0.0), not localhost." >&2
+      fi
+    fi ;;
+esac

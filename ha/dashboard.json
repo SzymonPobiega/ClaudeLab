@@ -1,0 +1,24 @@
+{
+  "title": "Claude",
+  "views": [
+    {
+      "title": "Console",
+      "path": "console",
+      "icon": "mdi:console-line",
+      "type": "panel",
+      "theme": "Vault",
+      "cards": [
+        {
+          "type": "markdown",
+          "content": "__CONSOLE_TEMPLATE__",
+          "card_mod": {
+            "style": {
+              ".": "__CONSOLE_CSS__",
+              "ha-markdown$": "__CONSOLE_CSS__"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

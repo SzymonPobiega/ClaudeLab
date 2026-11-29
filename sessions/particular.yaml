@@ -1,0 +1,17 @@
+# Template for Particular repositories (private). Locked egress: only Anthropic, GitHub,
+# package registries and Docker Hub are reachable from the session container.
+description: Particular repo, locked egress, Docker for RabbitMQ/SQL tests
+repo: Particular/NServiceBus
+profile: locked
+docker: true
+github_token: default          # one token for personal + Particular repos (see docs/github-token.md)
+remote_control: true
+allow_domains:
+  - nuget.pkg.github.com
+  - f.feedz.io
+  - www.myget.org
+instructions: |
+  - This is a Particular Software repository. Never paste repository contents into issues or PRs on other repositories.
+  - Open pull requests as drafts.
+resources: { cpus: 6, memory: 12g }
+dind_resources: { cpus: 4, memory: 10g }

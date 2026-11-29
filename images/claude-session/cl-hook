@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Claude Code hook -> claude-lab session manager.
+# Reads the hook JSON on stdin, adds session facts (branch, last assistant message) and POSTs it.
+# Never blocks or fails Claude: all errors are swallowed and the script exits 0 quickly.
+set -uo pipefail
+[ -f /etc/cl-session.env ] && . /etc/cl-session.env
+[ -z "${CL_SESSION:-}" ] && exit 0
+
+input=$(cat)
+event=$(jq -r '.hook_event_name // empty' <<<"$input" 2>/dev/null)
+cwd=$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null)
+branch=$(git -C "${cwd:-$CL_WORKDIR}" branch --show-current 2>/dev/null || true)
+
+last=""
+if [ "$event" = "Stop" ] || [ "$event" = "StopFailure" ]; then
+  last=$(jq -r '.last_assistant_message // empty' <<<"$input" 2>/dev/null)
+  transcript=$(jq -r '.transcript_path // empty' <<<"$input" 2>/dev/null)
+  if [ -z "$last" ] && [ -f "$transcript" ]; then
+    last=$(tail -n 200 "$transcript" | jq -rs '
+      [ .[] | select(.type == "assistant") | .message.content[]? | select(.type == "text") | .text ] | last // ""' 2>/dev/null)
+  fi
+fi
+
+# Trim large fields: tool responses and the last message are capped.
+payload=$(jq -c --arg branch "$branch" --arg last "${last:0:2000}" '
+  .tool_response = ((.tool_response // null) | if . == null then null else (tostring | .[0:8000]) end)
+  | .tool_input  = ((.tool_input  // null) | if . == null then null else (tostring | .[0:4000]) end)
+  | . + {cl_branch: $branch, cl_last_message: $last}' <<<"$input" 2>/dev/null) || exit 0
+
+curl -fsS --max-time 3 -X POST \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer ${CL_HOOK_TOKEN:-}" \
+  --data-binary "$payload" \
+  "${CL_MANAGER_URL:-http://session-manager:8080}/hooks/${CL_SESSION}" >/dev/null 2>&1 &
+exit 0

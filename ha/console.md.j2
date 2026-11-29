@@ -1,0 +1,60 @@
+{#- Claude Lab console: rendered by a markdown card, styled by console.css (card-mod).
+    Element conventions (the markdown sanitizer strips classes, so the CSS keys off tags):
+      h1 banner · h2 session · strong alert (inverse, blinking) · ins busy · s offline · code plain state
+      small dim label · blockquote conversation (last line gets a cursor) · h6 footer prompt -#}
+{%- set ns = namespace(att=[], work=[], rest=[]) -%}
+{%- for s in states.sensor | selectattr('entity_id', 'match', 'sensor\\.claude_lab_.*_status$') -%}
+  {%- set slug = s.entity_id[18:-7] -%}
+  {%- if s.state == 'error' or is_state('binary_sensor.claude_lab_' ~ slug ~ '_needs_attention', 'on') -%}
+    {%- set ns.att = ns.att + [s] -%}
+  {%- elif s.state in ['working', 'starting'] -%}
+    {%- set ns.work = ns.work + [s] -%}
+  {%- else -%}
+    {%- set ns.rest = ns.rest + [s] -%}
+  {%- endif -%}
+{%- endfor -%}
+{%- set m = states.sensor.claude_lab_running_sessions -%}
+{%- set run = (m.attributes.running | int(0)) if m else 0 -%}
+{%- set mx = (m.attributes.max_running | int(3)) if m else 3 -%}
+{%- macro clean(t, n) -%}{{ (t or '') | replace('```', '') | replace('**', '') | replace('__', '') | replace('|', '¦') | truncate(n) }}{%- endmacro -%}
+{%- macro block(s) -%}
+{%- set slug = s.entity_id[18:-7] -%}
+{%- set a = s.attributes -%}
+{%- set st = s.state -%}
+{%- set att = is_state('binary_sensor.claude_lab_' ~ slug ~ '_needs_attention', 'on') -%}
+{%- set msg = state_attr('sensor.claude_lab_' ~ slug ~ '_last_message', 'full') or '' -%}
+{%- set you = states('sensor.claude_lab_' ~ slug ~ '_last_prompt') -%}
+{%- set you = '' if you in ['unknown', 'unavailable'] else you -%}
+## {{ slug | replace('_', '-') | upper }}
+
+| | |
+|---|---|
+| STATUS | {% if st == 'error' %}**FAULT**{% elif st == 'waiting' %}**AWAITING INPUT**{% elif att %}**TURN COMPLETE**{% elif st == 'working' %}<ins>WORKING{% if a.working_since %} {{ ((now() - as_datetime(a.working_since)).total_seconds() // 60) | int }}M{% endif %}</ins>{% elif st == 'starting' %}<ins>BOOTING</ins>{% elif st in ['stopped', 'exited'] %}<s>OFFLINE</s>{% else %}`{{ st | upper }}`{% endif %} |
+| REPO | {{ clean(a.repo, 60) or '—' }}{% if a.branch %} <small>@</small> {{ clean(a.branch, 40) }}{% endif %} |
+{% if st == 'working' and a.last_tool %}| EXEC | {{ clean(a.last_tool, 60) }} |
+{% endif %}{% if a.prs %}| PULL REQ | {% for p in a.prs %}[#{{ p.split('/')[-1] }}]({{ p }}) {% endfor %}|
+{% endif %}
+{% if you %}> <small>YOU&gt;</small> {{ clean(you, 160) | replace('\n', ' ') }}
+>
+{% endif %}{% if msg %}> {{ clean(msg, 360) | replace('\n\n', '\n') | replace('\n', '\n> ') }}
+
+{% endif %}[TERMINAL]({{ a.terminal_url }}){% for p in a.previews or [] %} [PREVIEW {{ 'DOCKER:' if p.target == 'docker' else ':' }}{{ p.port }}]({{ p.url }}){% endfor %}
+{%- endmacro -%}
+# CLAUDE-LAB CONSOLE
+
+<small>SYS</small> {{ now().strftime('%Y-%m-%d %H:%M') }} &nbsp; <small>SLOTS</small> {{ '█' * run }}{{ '░' * (mx - run) }} {{ run }}/{{ mx }}{% if ns.att %} &nbsp; **{{ ns.att | length }} AWAITING OPERATOR**{% endif %}
+
+{% for s in ns.att + ns.work + ns.rest %}
+{{ block(s) }}
+
+{% endfor %}
+{%- if not (ns.att or ns.work or ns.rest) %}
+<small>NO ACTIVE SESSIONS. START ONE FROM THE LAB LAPTOP.</small>
+
+{% endif %}
+{%- set err = states.sensor.claude_lab_last_error -%}
+{%- if err and err.state not in ['unknown', 'unavailable', ''] and (now() - err.last_changed).total_seconds() < 3600 %}
+<small>LAST FAULT</small> {{ clean(err.state, 160) }}
+
+{% endif %}
+###### READY

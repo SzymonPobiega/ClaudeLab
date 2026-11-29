@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# claude-lab session CLI (Linux / macOS / Git Bash). See scripts/cs.ps1 for the Windows version.
+#   cs list | templates
+#   cs new <template> [name] [repo] [prompt]
+#   cs attach <name>            full TUI (Ctrl-b d to detach)
+#   cs prompt <name> <text> | screen <name> | interrupt <name>
+#   cs stop|start|restart|rm|logs <name>
+#   cs preview <name> <port> [docker] | previews <name> | unpreview <name> <slot>
+#   cs upload <name> <file> [dir]                    (default dir: uploads)
+#   cs pull <name> <owner/repo|git-url> [branch] [folder]
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+URL="${CLAUDE_LAB_URL:-http://127.0.0.1:8080}"
+TOKEN="$(tr -d '[:space:]' < "$ROOT/secrets/manager/api_token")"
+api() { curl -fsS -X "$1" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' ${3:+--data "$3"} "$URL$2"; }
+need() { [ -n "${1:-}" ] || { echo "session name required" >&2; exit 1; }; }
+
+cmd="${1:-list}"; shift || true
+case "$cmd" in
+  list) api GET /api/sessions | jq -r '.sessions[] | [.name, .status, (if .needsAttention then "needs-you" else "-" end), .template, (.repo // ""), (.branch // "")] | @tsv' | column -t ;;
+  templates) api GET /api/templates | jq -r '.templates[] | [.id, .profile, (.repo // "-"), .description] | @tsv' | column -t -s $'\t' ;;
+  new) [ -n "${1:-}" ] || { echo "usage: cs new <template> [name] [repo] [prompt]" >&2; exit 1; }
+       body=$(jq -n --arg t "$1" --arg n "${2:-}" --arg r "${3:-}" --arg p "${4:-}" '{template:$t} + (if $n!="" then {name:$n} else {} end) + (if $r!="" then {repo:$r} else {} end) + (if $p!="" then {prompt:$p} else {} end)')
+       api POST /api/sessions "$body" | jq -r '"created \(.name) -> \(.terminalUrl)"' ;;
+  attach) need "${1:-}"; exec docker exec -it -u claude "cl-$1" tmux attach -t claude ;;
+  prompt) need "${1:-}"; api POST "/api/sessions/$1/prompt" "$(jq -n --arg t "${2:?text required}" '{text:$t}')" >/dev/null && echo sent ;;
+  screen) need "${1:-}"; api GET "/api/sessions/$1/screen?lines=50" | jq -r .screen ;;
+  interrupt) need "${1:-}"; api POST "/api/sessions/$1/keys" '{"keys":"Escape"}' >/dev/null && echo "sent Escape" ;;
+  logs) need "${1:-}"; docker logs --tail 100 "cl-$1" ;;
+  rm) need "${1:-}"; api DELETE "/api/sessions/$1" >/dev/null && echo "deleted $1" ;;
+  stop|start|restart) need "${1:-}"; api POST "/api/sessions/$1/$cmd" | jq -r '"\(.name): \(.status)"' ;;
+  preview) need "${1:-}"
+    body=$(jq -n --argjson p "${2:?port required}" --arg d "${3:-}" '{port: $p, target: (if $d == "docker" then "docker" else "session" end)}')
+    api POST "/api/sessions/$1/previews" "$body" | jq -r '.url + (if .listening then "" else "  (nothing listening yet: bind the server to 0.0.0.0)" end)' ;;
+  previews) need "${1:-}"; api GET "/api/sessions/$1/previews" | jq -r '.previews[] | "\(.slot)  \(.url)  ->  \(.target):\(.port)"' ;;
+  unpreview) need "${1:-}"; api DELETE "/api/sessions/$1/previews/${2:?slot required}" >/dev/null && echo closed ;;
+  upload) need "${1:-}"; f="${2:?file required}"; d="${3:-uploads}"
+    q=$(jq -nr --arg d "${d%/}/" --arg n "$(basename "$f")" '"path=\($d | @uri)&name=\($n | @uri)"')
+    curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/octet-stream' --data-binary @"$f" "$URL/api/sessions/$1/files?$q" \
+      | jq -r '"uploaded \(.path) (\(.size) bytes)"' ;;
+  pull) need "${1:-}"
+    body=$(jq -n --arg r "${2:?repo required}" --arg b "${3:-}" --arg d "${4:-}" '{repo: $r} + (if $b != "" then {branch: $b} else {} end) + (if $d != "" then {dir: $d} else {} end)')
+    api POST "/api/sessions/$1/repos" "$body" | jq -r .output ;;
+  *) sed -n '2,11p' "$0"; exit 1 ;;
+esac

@@ -1,0 +1,108 @@
+/* Claude Lab console: green-phosphor CRT, matching the "Vault" theme palette.
+   Injected with card-mod into the markdown card. The same rules are applied both to the card's shadow root and
+   to ha-markdown's shadow root (if it has one), because the markdown host's DOM layout differs between HA
+   versions. Keyframes are repeated for the same reason. */
+@keyframes cl-blink { 50% { background: transparent; color: var(--cl-fg); } }
+@keyframes cl-cursor { 50% { opacity: 0; } }
+@keyframes cl-dots { to { width: 3ch; } }
+@keyframes cl-sweep { from { transform: translateY(-120px); } to { transform: translateY(2000px); } }
+@keyframes cl-flicker { 0%, 91%, 94%, 100% { opacity: 1; } 92% { opacity: .82; } 93% { opacity: .96; } 97% { opacity: .9; } }
+@keyframes cl-on { from { filter: brightness(3) blur(1px); transform: scaleY(.02); } 60% { transform: scaleY(1); } to { filter: none; } }
+
+:host, ha-card, ha-markdown, ha-markdown-element {
+  --cl-fg: #1aff80; --cl-dim: #12c463; --cl-faint: #0d8a45; --cl-bg: #010d05;
+  --cl-glow: 0 0 2px rgba(26, 255, 128, .9), 0 0 8px rgba(26, 255, 128, .45);
+}
+
+ha-card {
+  position: relative; overflow: hidden; max-width: 1100px; margin: 0 auto;
+  padding: 10px 22px 6px !important;
+  background: radial-gradient(ellipse at 50% 40%, #04240f 0%, var(--cl-bg) 65%, #000 100%) !important;
+  border: 2px solid var(--cl-fg) !important; border-radius: 22px / 18px !important;
+  box-shadow: 0 0 18px rgba(26, 255, 128, .35), inset 0 0 80px rgba(0, 0, 0, .85) !important;
+  color: var(--cl-fg); text-shadow: var(--cl-glow);
+  font-family: 'VT323', 'Share Tech Mono', Consolas, 'Courier New', monospace; font-size: 19px; line-height: 1.35;
+  animation: cl-on .6s ease-out 1, cl-flicker 7s infinite .6s;
+}
+/* scanlines */
+ha-card::before {
+  content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none;
+  background: repeating-linear-gradient(0deg, rgba(0, 0, 0, .28) 0 1px, transparent 1px 3px);
+}
+/* slow refresh band */
+ha-card::after {
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 120px; z-index: 3; pointer-events: none;
+  background: linear-gradient(180deg, transparent, rgba(26, 255, 128, .07), transparent);
+  animation: cl-sweep 8s linear infinite;
+}
+
+h1, h2, h6, p, td, li, blockquote, a, small, strong, ins, s, code { font-family: inherit; }
+h1, h2, h6, p, td, li, blockquote { color: var(--cl-fg); }
+
+h1 {
+  display: inline-block; margin: .5em 0 .25em; padding: .05em .55em; font-size: 1.55em; font-weight: normal;
+  letter-spacing: .28em; background: var(--cl-fg); color: var(--cl-bg); text-shadow: none;
+  box-shadow: 0 0 14px rgba(26, 255, 128, .55);
+}
+h2 {
+  margin: 1.2em 0 .25em; padding-bottom: .1em; font-size: 1.3em; font-weight: normal; letter-spacing: .18em;
+  border-bottom: 1px dashed rgba(26, 255, 128, .45);
+}
+h2::before { content: "▌ "; }
+h6 { margin: 1.1em 0 .4em; font-size: 1em; font-weight: normal; letter-spacing: .1em; }
+h6::before { content: "> "; }
+h6::after, blockquote > p:last-child::after {
+  content: "█"; margin-left: .25em; animation: cl-cursor 1.05s steps(1) infinite;
+}
+
+p { margin: .35em 0; }
+small { font-size: 1em; color: var(--cl-faint); letter-spacing: .12em; }
+
+table { border-collapse: collapse; width: 100%; margin: .2em 0 .4em; border: none; }
+thead { display: none; }
+tr, td { border: none !important; background: none !important; }
+td { padding: 0 14px 0 0; vertical-align: top; }
+td:first-child { width: 7.5em; white-space: nowrap; color: var(--cl-dim); letter-spacing: .14em; }
+
+/* alert: inverse video, blinking */
+strong {
+  font-weight: normal; padding: 0 .45em; background: var(--cl-fg); color: var(--cl-bg); text-shadow: none;
+  animation: cl-blink 1.1s steps(1) infinite;
+}
+/* busy: animated ellipsis */
+ins { text-decoration: none; }
+ins::after {
+  content: "..."; display: inline-block; width: 0; overflow: hidden; vertical-align: bottom;
+  animation: cl-dots 1.2s steps(4) infinite;
+}
+/* offline */
+s { text-decoration: none; color: var(--cl-faint); }
+s::before { content: "[ "; } s::after { content: " ]"; }
+/* plain state */
+code { background: none !important; color: var(--cl-fg); font-size: 1em; padding: 0; }
+code::before { content: "[ "; } code::after { content: " ]"; }
+
+blockquote {
+  margin: .4em 0 .6em; padding: .25em .9em; border-left: 2px solid var(--cl-fg);
+  background: rgba(26, 255, 128, .05); white-space: normal;
+}
+blockquote ul, blockquote ol { margin: .2em 0; padding-left: 1.4em; }
+blockquote em { font-style: normal; color: var(--cl-dim); }
+
+a, a:visited {
+  display: inline-block; margin: .15em .6em .3em 0; padding: 0 .5em; color: var(--cl-fg) !important;
+  text-decoration: none; border: 1px solid var(--cl-fg); text-shadow: var(--cl-glow);
+}
+a::before { content: "[ "; } a::after { content: " ▸ ]"; }
+a:hover, a:active { background: var(--cl-fg); color: var(--cl-bg) !important; text-shadow: none; }
+
+hr { border: none; border-top: 1px dashed rgba(26, 255, 128, .35); }
+
+@media (max-width: 600px) {
+  ha-card { font-size: 17px; padding: 8px 12px 4px !important; }
+  h1 { font-size: 1.25em; letter-spacing: .15em; }
+  td:first-child { width: 6em; }
+}
+@media (prefers-reduced-motion: reduce) {
+  ha-card, ha-card::after, strong, ins::after, h6::after, blockquote > p:last-child::after { animation: none !important; }
+}

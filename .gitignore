@@ -1,0 +1,7 @@
+# Secrets never leave this machine.
+secrets/**
+!secrets/README.md
+!secrets/**/.gitkeep
+.env
+node_modules/
+*.log

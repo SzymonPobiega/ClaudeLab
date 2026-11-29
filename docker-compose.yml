@@ -1,0 +1,76 @@
+name: claude-lab
+
+# Usage:
+#   docker compose --profile build build      # build session + dind images (needed once and after image changes)
+#   docker compose up -d --build              # run the session manager
+#   docker compose --profile local-mqtt up -d # also run a local Mosquitto (testing without Home Assistant)
+
+services:
+  session-manager:
+    build: ./session-manager
+    image: claude-lab/manager:latest
+    container_name: claude-lab-manager
+    restart: unless-stopped
+    # No published port here: the manager joins every session network, and Docker may deliver a
+    # published port over any of them. The gateway below owns the port and reaches the manager only
+    # over the control network, so the manager can tell control traffic from session traffic.
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      MANAGER_CONTAINER: claude-lab-manager
+      CONTROL_NETWORK: claude-lab_control
+      TEMPLATES_DIR: /config/sessions
+      SECRETS_DIR: /secrets
+      DATA_DIR: /data
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./sessions:/config/sessions:ro
+      - ./secrets:/secrets:ro
+      - manager-data:/data
+    networks: [control]
+
+  # TCP pass-through on the control network only. Bound to loopback: remote access goes through
+  # `tailscale serve`, which adds Tailscale identity headers.
+  gateway:
+    # 8080 = UI/API/terminals, 9001-9010 = web previews (PREVIEW_PORTS in the manager).
+    image: alpine/socat:1.8.0.0
+    container_name: claude-lab-gateway
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for p in 8080 $$(seq 9001 9010); do socat TCP-LISTEN:$$p,fork,reuseaddr TCP:session-manager:$$p & done
+        wait
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:9001-9010:9001-9010"
+    depends_on: [session-manager]
+    networks: [control]
+
+  # Local MQTT broker for testing without Home Assistant (MQTT_URL=mqtt://mosquitto:1883).
+  mosquitto:
+    profiles: [local-mqtt]
+    image: eclipse-mosquitto:2
+    container_name: claude-lab-mosquitto
+    command: ["mosquitto", "-c", "/mosquitto-no-auth.conf"]
+    ports:
+      - "127.0.0.1:1883:1883"
+    networks: [control]
+
+  # Image builds only; the session manager starts containers from these images.
+  session-image:
+    profiles: [build]
+    build: ./images/claude-session
+    image: claude-lab/session:latest
+  dind-image:
+    profiles: [build]
+    build: ./images/dind
+    image: claude-lab/dind:latest
+
+networks:
+  control:
+    name: claude-lab_control
+
+volumes:
+  manager-data:

@@ -1,0 +1,19 @@
+{
+  "name": "claude-lab-session-manager",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Creates and supervises isolated Claude Code session containers and mirrors them into Home Assistant over MQTT.",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "engines": { "node": ">=22" },
+  "dependencies": {
+    "dockerode": "^4.0.2",
+    "http-proxy": "^1.18.1",
+    "mqtt": "^5.10.1",
+    "yaml": "^2.5.1"
+  }
+}
