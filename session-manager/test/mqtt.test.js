@@ -5,7 +5,7 @@ import { sessionDiscovery, managerDiscovery, EVENT_TYPES } from '../src/mqtt.js'
 const ctx = { base: 'claude-lab', publicUrl: 'https://claude-server.example.ts.net' };
 
 test('session discovery: unique ids, topics and entity ids', () => {
-  const d = sessionDiscovery({ name: 'nsb-fix', template: 'particular' }, ctx);
+  const d = sessionDiscovery({ name: 'nsb-fix', template: 'private-repo' }, ctx);
   const ids = d.map(x => x.config.unique_id);
   assert.equal(new Set(ids).size, ids.length, 'unique_ids must be unique');
   const status = d.find(x => x.key === 'status');
@@ -22,8 +22,8 @@ test('session discovery: unique ids, topics and entity ids', () => {
 });
 
 test('manager discovery lists templates as select options', () => {
-  const d = managerDiscovery({ ...ctx, templates: ['scratch', 'particular'] });
-  assert.deepEqual(d.find(x => x.key === 'template').config.options, ['scratch', 'particular']);
+  const d = managerDiscovery({ ...ctx, templates: ['scratch', 'private-repo'] });
+  assert.deepEqual(d.find(x => x.key === 'template').config.options, ['scratch', 'private-repo']);
   assert.equal(d.find(x => x.key === 'create_session').config.payload_press, 'create');
   assert.deepEqual(managerDiscovery({ ...ctx, templates: [] }).find(x => x.key === 'template').config.options, ['(none)']);
 });

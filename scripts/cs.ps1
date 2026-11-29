@@ -3,7 +3,7 @@
   claude-lab session CLI (Windows). Talks to the session manager on http://127.0.0.1:8080.
 .EXAMPLE
   .\scripts\cs.ps1 list
-  .\scripts\cs.ps1 new personal -Name blog -Repo SzymonPobiega/blog -Prompt "Fix the RSS feed"
+  .\scripts\cs.ps1 new public-repo -Name blog -Repo SzymonPobiega/blog -Prompt "Fix the RSS feed"
   .\scripts\cs.ps1 attach blog          # full TUI in this terminal (Ctrl-b d to detach)
   .\scripts\cs.ps1 prompt blog "Run the tests again"
   .\scripts\cs.ps1 screen blog
@@ -11,9 +11,11 @@
   .\scripts\cs.ps1 preview blog 5173 [-Docker]     # web preview URL (tailnet); previews blog; unpreview blog 9001
   .\scripts\cs.ps1 upload blog .\design.png [-Dir specs]
   .\scripts\cs.ps1 pull blog Particular/docs.particular.net [-Branch master] [-Dir docs]
+  .\scripts\cs.ps1 services [blog]                 # catalog (services.yaml), or what a session has attached
+  .\scripts\cs.ps1 add-service blog sqlserver | rm-service blog sqlserver
 #>
 param(
-  [Parameter(Position = 0)][ValidateSet('list', 'templates', 'new', 'attach', 'prompt', 'screen', 'stop', 'start', 'restart', 'rm', 'logs', 'interrupt', 'preview', 'previews', 'unpreview', 'upload', 'pull')][string]$Command = 'list',
+  [Parameter(Position = 0)][ValidateSet('list', 'templates', 'new', 'attach', 'prompt', 'screen', 'stop', 'start', 'restart', 'rm', 'logs', 'interrupt', 'preview', 'previews', 'unpreview', 'upload', 'pull', 'services', 'add-service', 'rm-service')][string]$Command = 'list',
   [Parameter(Position = 1)][string]$Target,
   [Parameter(Position = 2)][string]$Text,
   [string]$Name, [string]$Repo, [string]$Prompt, [string]$Branch, [string]$Dir, [switch]$Docker,
@@ -71,6 +73,12 @@ switch ($Command) {
     $body = @{ repo = $Text }; if ($Branch) { $body.branch = $Branch }; if ($Dir) { $body.dir = $Dir }
     (Invoke-Lab POST "/api/sessions/$Target/repos" $body).output
   }
+  'services' {
+    if ($Target) { (Invoke-Lab GET "/api/sessions/$Target/services").services | Select-Object id, image, addedAt | Format-Table -AutoSize }
+    else { (Invoke-Lab GET '/api/services').services | Select-Object id, image, description | Format-Table -AutoSize -Wrap }
+  }
+  'add-service' { Assert-Target; if (-not $Text) { throw "service id required (see: cs services)" }; $r = Invoke-Lab POST "/api/sessions/$Target/services" @{ id = $Text }; "attached $($r.id) ($($r.image)); Claude is told on its next prompt" }
+  'rm-service' { Assert-Target; if (-not $Text) { throw "service id required" }; Invoke-Lab DELETE "/api/sessions/$Target/services/$Text" | Out-Null; "removed $Text" }
   'rm' { Assert-Target; Invoke-Lab DELETE "/api/sessions/$Target" | Out-Null; "deleted $Target (containers, network and volumes)" }
   default { Assert-Target; $s = Invoke-Lab POST "/api/sessions/$Target/$Command"; "$($s.name): $($s.status)" }
 }

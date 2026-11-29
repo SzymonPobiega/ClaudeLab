@@ -52,7 +52,7 @@ export function originAllowed(req, publicUrl) {
   return allowed.has(origin);
 }
 
-export function createServer({ config, store, sessions, previews, getTemplates, getTemplateErrors, auth }) {
+export function createServer({ config, store, sessions, previews, services, getCatalog, getServiceErrors, getTemplates, getTemplateErrors, auth }) {
   const proxy = httpProxy.createProxyServer({ ws: true, xfwd: false });
   proxy.on('error', (e, req, res) => {
     if (res && typeof res.writeHead === 'function' && !res.headersSent) json(res, 502, { error: `terminal unavailable: ${e.message}` });
@@ -128,10 +128,30 @@ export function createServer({ config, store, sessions, previews, getTemplates, 
     if (p === '/api/sessions' && req.method === 'GET') {
       return json(res, 200, { sessions: store.list().map(s => publicSession(s, config.publicUrl)), maxRunning: config.maxRunningSessions, user: a.who });
     }
+    if (p === '/api/services' && req.method === 'GET') {
+      return json(res, 200, { services: [...getCatalog().values()].map(({ env, ...rest }) => rest), errors: getServiceErrors() });
+    }
     if (p === '/api/sessions' && req.method === 'POST') {
       const body = await readBody(req);
-      const s = await sessions.create(body);
-      return json(res, 201, publicSession(s, config.publicUrl));
+      let s = await sessions.create(body);
+      // Services listed in the template are attached right away; a failure is reported on the session.
+      for (const id of getTemplates().get(s.template)?.services || []) {
+        try { await services.add(s.name, id); } catch (e) { s = store.upsert(s.name, { error: `service ${id}: ${e.message}` }); }
+      }
+      return json(res, 201, publicSession(store.get(s.name), config.publicUrl));
+    }
+    let sm = p.match(/^\/api\/sessions\/([a-z0-9-]+)\/services(?:\/([a-z][a-z0-9-]*))?$/);
+    if (sm) {
+      const [, sname, id] = sm;
+      if (!store.has(sname)) return json(res, 404, { error: `no session "${sname}"` });
+      if (!id && req.method === 'GET') return json(res, 200, { services: store.get(sname).services || [] });
+      if (!id && req.method === 'POST') {
+        const body = await readBody(req);
+        const r = await services.add(sname, String(body.id || ''));
+        console.log(`[service] ${sname} + ${r.id}`);
+        return json(res, 201, r);
+      }
+      if (id && req.method === 'DELETE') { await services.remove(sname, id); console.log(`[service] ${sname} - ${id}`); return json(res, 200, { ok: true }); }
     }
 
     // Previews, uploads and repositories.

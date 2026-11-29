@@ -20,6 +20,7 @@ Design document: <https://claude.ai/artifact/VLk9Y8F1bAQkRrT8FQ6iEH>
 | `images/dind/` | Per-session Docker engine (RabbitMQ, databases, Testcontainers), LAN-blocked |
 | `session-manager/` | Node service: REST API, web UI, hook receiver, terminal proxy, Home Assistant MQTT bridge |
 | `sessions/*.yaml` | Session templates (repo, token, egress profile, resources, prompt) |
+| `services.yaml` | Catalog of attachable service containers (SQL Server, RabbitMQ, ...) with descriptions for Claude |
 | `ha/` | Home Assistant automations + dashboard, installed by `ha/setup-claude-lab.mjs` |
 | `scripts/` | `cs.ps1` / `cs` CLI, `tailscale-serve.ps1` |
 | `secrets/` | Tokens (git-ignored) |
@@ -28,7 +29,7 @@ Design document: <https://claude.ai/artifact/VLk9Y8F1bAQkRrT8FQ6iEH>
 
 1. **Secrets** (see `secrets/README.md`)
    - `claude setup-token` on any machine, paste the token into `secrets/claude/oauth_token`
-   - GitHub token for Claude into `secrets/github/default.token` (see `docs/github-token.md`)
+   - One GitHub token per template in `secrets/github/`: `public.token`, `private.token`, `homeassistant.token` (see `docs/github-token.md`)
    - `secrets/manager/api_token` already exists (random); it is the API/UI password
 2. **Config**: `copy .env.example .env` and fill in `MQTT_*` (see Home Assistant below).
 3. **Build and run**
@@ -109,16 +110,49 @@ Limit 200 MB per file (`UPLOAD_LIMIT_MB`).
 session's own GitHub token: web UI → *Tools* → *Clone / pull*, or
 `.\scripts\cs.ps1 pull <session> owner/repo [-Branch b] [-Dir folder]`. Then tell Claude where it is.
 
+## Services (SQL Server, RabbitMQ, ...)
+
+`services.yaml` is the catalog of well-known containers you can attach to any session, including private-repo
+sessions that have no Docker engine. Each entry has an image, environment, ports, an optional web UI port and a
+**description that is given to Claude**:
+
+```yaml
+sqlserver:
+  image: mcr.microsoft.com/mssql/server:2022-latest
+  description: SQL Server you can use for storing data. Connect to sqlserver,1433 as sa / ...
+  env: { ACCEPT_EULA: "Y", MSSQL_SA_PASSWORD: "..." }
+  ports: [1433]
+```
+
+- Attach / remove: web UI → *Tools* → *Services*, `.\scripts\cs.ps1 add-service <session> sqlserver` /
+  `rm-service`, or `services: [rabbitmq]` in a template (attached at creation).
+- The service runs as `cl-<session>-svc-<id>` on an internal network shared only with that session: Claude reaches it
+  by host name (`sqlserver`, `rabbitmq`), and the service has no internet or LAN access. It stops, starts and is
+  deleted with the session; removing it deletes its data.
+- Claude is told: `/workspace/.claude-lab/services.md` lists the attached services, and the session's hook adds it to
+  the conversation at session start and on the first prompt after the list changes.
+- A service with `ui:` (RabbitMQ management) gets a preview link automatically.
+- The catalog is re-read every few seconds; edits apply to newly attached services.
+
 ## Templates
+
+| Template | For | Egress | Docker engine |
+| --- | --- | --- | --- |
+| `private-repo` | Private repositories, Markdown/docs work | locked (Anthropic, GitHub, package registries, `allow_domains`) | no (attach services instead) |
+| `public-repo` | Public repositories, code | open (internet, no LAN) | yes |
+| `scratch` | Experiments, no repo, no GitHub token | open | yes |
+
+Pick the repository per session (web UI *New session* → repo, or `cs new public-repo -Repo owner/name`).
 
 ```yaml
 description: shown in UI/HA
 repo: owner/name            # or a git URL; overridable per session ("repo" in POST /api/sessions)
 branch: main                # optional
-github_token: default       # secrets/github/<name>.token, or null for none
+github_token: public        # secrets/github/<name>.token, or null for none
 profile: open               # open: internet, no LAN | locked: allowlist only (Anthropic, GitHub, registries)
 allow_domains: []           # extra domains for locked
 docker: true                # private Docker engine sidecar
+services: []                # services.yaml ids attached at creation, e.g. [rabbitmq]
 sudo: false                 # passwordless sudo (apt-get) inside the session
 model: ""                   # e.g. opus; default = account default
 remote_control: true
@@ -148,6 +182,9 @@ All endpoints need `Authorization: Bearer <secrets/manager/api_token>` (or the T
 | DELETE | `/api/sessions/<s>/previews/<slot>` | |
 | POST | `/api/sessions/<s>/files?path=dir/name.ext` | raw file body (or `?path=dir/&name=file.ext`) |
 | POST | `/api/sessions/<s>/repos` | `{repo, branch?, dir?}`: clone into `/workspace/<dir>` or fast-forward |
+| GET | `/api/services` | catalog from services.yaml |
+| GET / POST | `/api/sessions/<s>/services` | POST `{id}` attaches a catalog service |
+| DELETE | `/api/sessions/<s>/services/<id>` | removes it (and its data) |
 | DELETE | `/api/sessions/<s>?keepVolumes=true` | removes containers, network and (by default) volumes |
 | * | `/s/<s>/` | ttyd web terminal (HTTP + WebSocket) |
 

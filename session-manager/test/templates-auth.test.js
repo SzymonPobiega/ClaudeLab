@@ -13,8 +13,10 @@ test('repo templates all load without errors', () => {
   const { templates, errors } = loadTemplates(repoSessions, defaults);
   assert.deepEqual(errors, []);
   assert.ok(templates.has('scratch'));
-  assert.ok(templates.has('particular'));
-  assert.equal(templates.get('particular').profile, 'locked');
+  assert.ok(templates.has('private-repo'));
+  assert.ok(templates.has('public-repo'));
+  assert.equal(templates.get('private-repo').docker, false);
+  assert.equal(templates.get('private-repo').profile, 'locked');
   assert.equal(templates.get('scratch').githubToken, null);
 });
 

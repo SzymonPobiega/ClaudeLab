@@ -42,7 +42,7 @@ export function sessionDiscovery(s, { base, publicUrl }) {
     ent('sensor', 'status', {
       name: 'Status', state_topic: attrs, value_template: '{{ value_json.status }}', icon: 'mdi:robot',
       json_attributes_topic: attrs,
-      json_attributes_template: '{{ {"repo": value_json.get("repo"), "branch": value_json.get("branch"), "template": value_json.get("template"), "profile": value_json.get("profile"), "prs": value_json.get("prs"), "terminal_url": value_json.get("terminalUrl"), "last_tool": value_json.get("lastTool"), "working_since": value_json.get("workingSince"), "container": value_json.get("container"), "previews": value_json.get("previews")} | tojson }}',
+      json_attributes_template: '{{ {"repo": value_json.get("repo"), "branch": value_json.get("branch"), "template": value_json.get("template"), "profile": value_json.get("profile"), "prs": value_json.get("prs"), "terminal_url": value_json.get("terminalUrl"), "last_tool": value_json.get("lastTool"), "working_since": value_json.get("workingSince"), "container": value_json.get("container"), "previews": value_json.get("previews"), "services": (value_json.get("services") or []) | map(attribute="id") | list} | tojson }}',
     }),
     ent('sensor', 'last_message', {
       name: 'Last message', state_topic: attrs, icon: 'mdi:message-text',

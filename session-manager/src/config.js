@@ -7,6 +7,7 @@ export const config = {
   port: int(env.PORT, 8080),
   dataDir: env.DATA_DIR || '/data',
   templatesDir: env.TEMPLATES_DIR || '/config/sessions',
+  servicesFile: env.SERVICES_FILE || '/config/services.yaml',
   secretsDir: env.SECRETS_DIR || '/secrets',
 
   // Public base URL of the manager (the tailscale serve URL), used for links in HA and the UI.

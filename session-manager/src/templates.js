@@ -5,6 +5,7 @@ import YAML from 'yaml';
 
 export const NAME_RE = /^[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?$/;
 const MEMORY_RE = /^\d+(\.\d+)?[kmg]$/i;
+export const SERVICE_RE = /^[a-z][a-z0-9-]{0,20}$/;
 
 export class TemplateError extends Error {}
 
@@ -24,6 +25,12 @@ export function normalizeTemplate(id, raw, defaults) {
     prompt: raw.prompt || '',
     instructions: raw.instructions || '',
     allowDomains: raw.allow_domains || [],
+    services: raw.services || [],
+    // Extra environment: plain values, and values read from files in secrets/ at session creation.
+    env: raw.env || {},
+    secretEnv: raw.secret_env || {},
+    // LAN exceptions: { hostname: "ip:port" }; the hostname is added to /etc/hosts, ip:port is allowed (TCP).
+    lanHosts: raw.lan_hosts || {},
     git: { name: raw.git?.name || '', email: raw.git?.email || '' },
     namePrefix: raw.name_prefix || id,
     resources: {
@@ -43,6 +50,22 @@ export function normalizeTemplate(id, raw, defaults) {
     if (!MEMORY_RE.test(r.memory)) throw new TemplateError(`${id}: ${k}.memory must look like 8g or 512m`);
   }
   if (!Array.isArray(t.allowDomains)) throw new TemplateError(`${id}: allow_domains must be a list`);
+  if (!Array.isArray(t.services) || t.services.some(x => !SERVICE_RE.test(String(x)))) {
+    throw new TemplateError(`${id}: services must be a list of services.yaml ids`);
+  }
+  const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
+  for (const [k, field] of [[t.env, 'env'], [t.secretEnv, 'secret_env'], [t.lanHosts, 'lan_hosts']]) {
+    if (!k || typeof k !== 'object' || Array.isArray(k)) throw new TemplateError(`${id}: ${field} must be a mapping`);
+  }
+  for (const k of [...Object.keys(t.env), ...Object.keys(t.secretEnv)]) {
+    if (!ENV_KEY.test(k) || /^(CL_|CLAUDE_|GH_TOKEN$|ANTHROPIC_|DOCKER_HOST$)/.test(k)) throw new TemplateError(`${id}: environment variable "${k}" is not allowed`);
+  }
+  for (const v of Object.values(t.secretEnv)) {
+    if (typeof v !== 'string' || !/^[\w.-]+(\/[\w.-]+)*$/.test(v) || v.includes('..')) throw new TemplateError(`${id}: secret_env values must be paths inside secrets/`);
+  }
+  for (const [h, v] of Object.entries(t.lanHosts)) {
+    if (!/^[a-z0-9.-]+$/i.test(h) || !/^(\d{1,3}\.){3}\d{1,3}:\d{1,5}$/.test(String(v))) throw new TemplateError(`${id}: lan_hosts entries must look like "name: 192.168.1.10:8123"`);
+  }
   return t;
 }
 
@@ -61,6 +84,46 @@ export function loadTemplates(dir, defaults) {
     }
   }
   return { templates, errors };
+}
+
+/**
+ * Service catalog (services.yaml): well-known containers that can be attached to a session.
+ * @returns {{services: Map<string, object>, errors: string[]}}
+ */
+export function loadServices(file) {
+  const services = new Map();
+  const errors = [];
+  let raw;
+  try {
+    raw = YAML.parse(fs.readFileSync(file, 'utf8')) || {};
+  } catch (e) {
+    if (e.code !== 'ENOENT') errors.push(`services.yaml: ${e.message}`);
+    return { services, errors };
+  }
+  for (const [id, v] of Object.entries(raw)) {
+    try {
+      if (!SERVICE_RE.test(id)) throw new TemplateError('id must be lowercase letters, digits and -, starting with a letter');
+      if (!v || typeof v !== 'object' || !v.image) throw new TemplateError('image is required');
+      if (v.command && !Array.isArray(v.command)) throw new TemplateError('command must be a list');
+      const svc = {
+        id,
+        image: String(v.image),
+        description: String(v.description || '').trim(),
+        env: Object.fromEntries(Object.entries(v.env || {}).map(([k, x]) => [k, String(x)])),
+        command: v.command ? v.command.map(String) : null,
+        ports: (v.ports || []).map(Number),
+        ui: v.ui ? Number(v.ui) : null,
+        memory: String(v.memory || '2g'),
+        cpus: Number(v.cpus || 2),
+      };
+      if (!MEMORY_RE.test(svc.memory)) throw new TemplateError('memory must look like 2g or 512m');
+      if (!(svc.cpus > 0)) throw new TemplateError('cpus must be > 0');
+      services.set(id, svc);
+    } catch (e) {
+      errors.push(`services.yaml ${id}: ${e.message}`);
+    }
+  }
+  return { services, errors };
 }
 
 export function parseMemory(m) {

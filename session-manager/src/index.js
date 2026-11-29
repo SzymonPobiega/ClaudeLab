@@ -7,7 +7,8 @@ import { createPreviewServer } from './preview-server.js';
 import { Previews, parsePortRange } from './previews.js';
 import { SessionManager } from './sessions.js';
 import { Store } from './store.js';
-import { loadTemplates, readSecret } from './templates.js';
+import { loadServices, loadTemplates, readSecret } from './templates.js';
+import { Services } from './services.js';
 import { normalizeIp } from './auth.js';
 
 const docker = new Docker();
@@ -21,10 +22,18 @@ const refreshTemplates = () => {
 };
 const getTemplates = () => refreshTemplates().templates;
 const getTemplateErrors = () => refreshTemplates().errors;
+// Service catalog (services.yaml), re-read at most every 3 s.
+let svcCache = { at: 0, services: new Map(), errors: [] };
+const refreshServices = () => {
+  if (Date.now() - svcCache.at > 3000) svcCache = { at: Date.now(), ...loadServices(config.servicesFile) };
+  return svcCache;
+};
+const getCatalog = () => refreshServices().services;
 
 config.previewPorts = parsePortRange(config.previewPorts);
 const sessions = new SessionManager({ docker, store, config, getTemplates });
 const previews = new Previews({ store, config });
+const services = new Services({ docker, store, sessions, previews, getCatalog });
 
 // The control plane only answers on the manager's control-network address(es).
 let controlIps = new Set();
@@ -56,7 +65,7 @@ async function main() {
 
   new HaBridge({ config, store, sessions, getTemplates }).start();
 
-  const server = createServer({ config, store, sessions, previews, getTemplates, getTemplateErrors, auth });
+  const server = createServer({ config, store, sessions, previews, services, getCatalog, getServiceErrors: () => refreshServices().errors, getTemplates, getTemplateErrors, auth });
   server.listen(config.port, () => console.log(`[init] listening on :${config.port} · public URL ${config.publicUrl} · control IPs [${[...controlIps].join(', ')}]`));
 
   for (const slot of config.previewPorts) {

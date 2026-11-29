@@ -35,6 +35,16 @@ for s in $own_subnets; do iptables -A OUTPUT -d "$s" -j ACCEPT; done
 # upstream resolver, which usually sits in a private range. Allow DNS only.
 iptables -A OUTPUT -p udp --dport 53 -j ACCEPT
 iptables -A OUTPUT -p tcp --dport 53 -j ACCEPT
+# Template lan_hosts: single LAN host:port exceptions (e.g. Home Assistant), TCP only.
+for e in ${CL_LAN_ALLOW:-}; do
+  ip="${e%:*}"; port="${e##*:}"
+  if [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ && "$port" =~ ^[0-9]+$ ]]; then
+    iptables -A OUTPUT -d "$ip" -p tcp --dport "$port" -j ACCEPT
+    log "LAN exception: $ip:$port"
+  else
+    log "ignoring invalid lan_hosts entry: $e"
+  fi
+done
 for r in "${PRIVATE_RANGES[@]}"; do iptables -A OUTPUT -d "$r" -j REJECT --reject-with icmp-admin-prohibited; done
 
 if [ "$PROFILE" = "locked" ]; then

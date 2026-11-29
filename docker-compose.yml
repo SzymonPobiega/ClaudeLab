@@ -26,6 +26,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./sessions:/config/sessions:ro
+      - ./services.yaml:/config/services.yaml:ro
       - ./secrets:/secrets:ro
       - manager-data:/data
     networks: [control]

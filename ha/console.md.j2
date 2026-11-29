@@ -32,13 +32,14 @@
 | STATUS | {% if st == 'error' %}**FAULT**{% elif st == 'waiting' %}**AWAITING INPUT**{% elif att %}**TURN COMPLETE**{% elif st == 'working' %}<ins>WORKING{% if a.working_since %} {{ ((now() - as_datetime(a.working_since)).total_seconds() // 60) | int }}M{% endif %}</ins>{% elif st == 'starting' %}<ins>BOOTING</ins>{% elif st in ['stopped', 'exited'] %}<s>OFFLINE</s>{% else %}`{{ st | upper }}`{% endif %} |
 | REPO | {{ clean(a.repo, 60) or '—' }}{% if a.branch %} <small>@</small> {{ clean(a.branch, 40) }}{% endif %} |
 {% if st == 'working' and a.last_tool %}| EXEC | {{ clean(a.last_tool, 60) }} |
+{% endif %}{% if a.services %}| SERVICES | {{ a.services | join(' · ') | upper }} |
 {% endif %}{% if a.prs %}| PULL REQ | {% for p in a.prs %}[#{{ p.split('/')[-1] }}]({{ p }}) {% endfor %}|
 {% endif %}
 {% if you %}> <small>YOU&gt;</small> {{ clean(you, 160) | replace('\n', ' ') }}
 >
 {% endif %}{% if msg %}> {{ clean(msg, 360) | replace('\n\n', '\n') | replace('\n', '\n> ') }}
 
-{% endif %}[TERMINAL]({{ a.terminal_url }}){% for p in a.previews or [] %} [PREVIEW {{ 'DOCKER:' if p.target == 'docker' else ':' }}{{ p.port }}]({{ p.url }}){% endfor %}
+{% endif %}[TERMINAL]({{ a.terminal_url }}){% for p in a.previews or [] %} [{% if p.target == 'service' %}{{ p.service | upper }} UI{% else %}PREVIEW {{ 'DOCKER:' if p.target == 'docker' else ':' }}{{ p.port }}{% endif %}]({{ p.url }}){% endfor %}
 {%- endmacro -%}
 # CLAUDE-LAB CONSOLE
 

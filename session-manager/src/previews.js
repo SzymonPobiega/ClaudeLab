@@ -5,7 +5,14 @@
 import net from 'node:net';
 import { SessionError, names } from './sessions.js';
 
-export const TARGETS = ['session', 'docker'];
+export const TARGETS = ['session', 'docker', 'service'];
+
+/** Container host name a preview forwards to. */
+export function previewHost(name, { target, service }) {
+  if (target === 'docker') return names(name).dind;
+  if (target === 'service') return names(name).service(service);
+  return names(name).session;
+}
 
 export function parsePortRange(spec) {
   const m = String(spec || '').match(/^(\d+)(?:-(\d+))?$/);
@@ -42,11 +49,11 @@ export class Previews {
     if (!a) return null;
     const s = this.store.get(a.name);
     if (!s) return null;
-    const host = a.target === 'docker' ? names(a.name).dind : names(a.name).session;
+    const host = previewHost(a.name, a);
     return { ...a, host, url: `http://${host}:${a.port}` };
   }
 
-  async open(name, { port, target = 'session' } = {}) {
+  async open(name, { port, target = 'session', service } = {}) {
     const s = this.store.get(name);
     if (!s) throw new SessionError(`no session "${name}"`, 404);
     port = Number(port);
@@ -54,17 +61,19 @@ export class Previews {
     if (!TARGETS.includes(target)) throw new SessionError(`target must be one of ${TARGETS.join(', ')}`);
     if (target === 'session' && port === 7681) throw new SessionError('port 7681 is the session terminal');
     if (target === 'docker' && s.docker === false) throw new SessionError('this session has no Docker engine');
+    if (target === 'service' && !(s.services || []).some(x => x.id === service)) throw new SessionError(`service "${service}" is not attached`);
+    if (target !== 'service') service = undefined;
 
-    const existing = (s.previews || []).find(p => p.port === port && p.target === target);
+    const existing = (s.previews || []).find(p => p.port === port && p.target === target && p.service === service);
     let entry = existing;
     if (!entry) {
       const used = this.allocations();
       const slot = this.slots.find(x => !used.has(x));
       if (!slot) throw new SessionError(`all ${this.slots.length} preview ports are in use; close one first`, 429);
-      entry = { slot, port, target, createdAt: new Date().toISOString() };
+      entry = { slot, port, target, ...(service ? { service } : {}), createdAt: new Date().toISOString() };
       this.store.upsert(name, { previews: [...(s.previews || []), entry] });
     }
-    const host = target === 'docker' ? names(name).dind : names(name).session;
+    const host = previewHost(name, entry);
     const listening = await this.probe(host, port);
     return { ...entry, url: previewUrl(this.config.publicUrl, entry.slot), listening };
   }

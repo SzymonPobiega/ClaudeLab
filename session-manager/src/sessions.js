@@ -22,6 +22,9 @@ export const names = n => ({
   ws: `cl-${n}-ws`,
   state: `cl-${n}-state`,
   docker: `cl-${n}-docker`,
+  // Internal network shared only by the session and its attached services (services.yaml).
+  svcNet: `cl-${n}-svc`,
+  service: id => `cl-${n}-svc-${id}`,
 });
 
 export class SessionManager {
@@ -114,6 +117,7 @@ export class SessionManager {
           NanoCpus: Math.round(t.resources.cpus * 1e9),
           Memory: parseMemory(t.resources.memory),
           PidsLimit: 8192,
+          ExtraHosts: Object.entries(t.lanHosts).map(([h, v]) => `${h}:${String(v).split(':')[0]}`),
           Mounts: [
             { Type: 'volume', Source: n.ws, Target: '/workspace' },
             { Type: 'volume', Source: n.state, Target: '/home/claude/.claude-state' },
@@ -121,6 +125,12 @@ export class SessionManager {
         },
         NetworkingConfig: { EndpointsConfig: { [n.network]: { Aliases: ['claude'] } } },
       });
+      // Template services: join the services network before the first start, so the session firewall
+      // (computed at start-up) already allows it. The service containers are added afterwards.
+      if (t.services.length) {
+        await this.ensureServiceNetwork(name);
+        await this.docker.getNetwork(n.svcNet).connect({ Container: n.session, EndpointConfig: { Aliases: ['claude'] } });
+      }
       await session.start();
       this.store.upsert(name, { container: 'running' });
       return this.store.get(name);
@@ -139,7 +149,9 @@ export class SessionManager {
     }
     const n = names(name);
     await this._connectManager(n.network);
+    await this._connectManager(n.svcNet).catch(() => {});
     await this._startIfExists(n.dind);
+    for (const c of await this._serviceContainers(name)) await this._startIfExists(c.Id);
     await this.docker.getContainer(n.session).start().catch(e => { if (e.statusCode !== 304) throw e; });
     return this.store.upsert(name, { container: 'running', status: 'starting', needsAttention: false });
   }
@@ -149,6 +161,9 @@ export class SessionManager {
     const n = names(name);
     await this.docker.getContainer(n.session).stop({ t: 10 }).catch(e => { if (![304, 404].includes(e.statusCode)) throw e; });
     await this.docker.getContainer(n.dind).stop({ t: 10 }).catch(e => { if (![304, 404].includes(e.statusCode)) throw e; });
+    for (const c of await this._serviceContainers(name)) {
+      await this.docker.getContainer(c.Id).stop({ t: 10 }).catch(e => { if (![304, 404].includes(e.statusCode)) throw e; });
+    }
     return this.store.upsert(name, { container: 'exited', status: 'stopped', needsAttention: false, workingSince: null });
   }
 
@@ -164,9 +179,14 @@ export class SessionManager {
       for (const c of [n.session, n.dind]) {
         await this.docker.getContainer(c).remove({ force: true, v: false }).catch(e => { if (e.statusCode !== 404) throw e; });
       }
-      const net = this.docker.getNetwork(n.network);
-      await net.disconnect({ Container: this.config.managerContainer, Force: true }).catch(() => {});
-      await net.remove().catch(e => { if (e.statusCode !== 404) throw e; });
+      for (const c of await this._serviceContainers(name)) {
+        await this.docker.getContainer(c.Id).remove({ force: true, v: true }).catch(e => { if (e.statusCode !== 404) throw e; });
+      }
+      for (const netName of [n.network, n.svcNet]) {
+        const net = this.docker.getNetwork(netName);
+        await net.disconnect({ Container: this.config.managerContainer, Force: true }).catch(() => {});
+        await net.remove().catch(e => { if (e.statusCode !== 404) throw e; });
+      }
       if (!keepVolumes) {
         for (const v of [n.ws, n.state, n.docker]) {
           await this.docker.getVolume(v).remove().catch(e => { if (e.statusCode !== 404) throw e; });
@@ -263,7 +283,10 @@ export class SessionManager {
       if (running && (!s || s.status === 'stopped')) patch.status = 'starting';
       if (!s?.hookToken) patch.hookToken = await this._recoverHookToken(c.Id);
       this.store.upsert(name, patch);
-      if (running) await this._connectManager(names(name).network).catch(() => {});
+      if (running) {
+        await this._connectManager(names(name).network).catch(() => {});
+        if (s?.services?.length) await this._connectManager(names(name).svcNet).catch(() => {});
+      }
     }
     for (const s of this.store.list()) {
       if (!seen.has(s.name) && !this.busy.has(s.name)) this.store.remove(s.name);
@@ -296,6 +319,13 @@ export class SessionManager {
       CL_HOOK_TOKEN: hookToken,
     };
     if (!t.docker) vars.DOCKER_HOST = '';
+    vars.CL_LAN_ALLOW = Object.values(t.lanHosts).join(' ');
+    Object.assign(vars, Object.fromEntries(Object.entries(t.env).map(([k, v]) => [k, String(v)])));
+    for (const [k, file] of Object.entries(t.secretEnv)) {
+      const v = readSecret(sd, file);
+      if (!v) throw new SessionError(`missing secrets/${file} (needed for ${k})`, 500);
+      vars[k] = v;
+    }
 
     const oauth = readSecret(sd, 'claude/oauth_token');
     const apiKey = readSecret(sd, 'claude/api_key');
@@ -319,6 +349,26 @@ export class SessionManager {
       // 403 "already exists in network" is fine.
       if (!(e.statusCode === 403 || /already exists/i.test(e.message || ''))) throw e;
     }
+  }
+
+  /** Creates the session's internal services network if needed and returns its subnet. */
+  async ensureServiceNetwork(name) {
+    const n = names(name);
+    try {
+      await this.docker.createNetwork({
+        Name: n.svcNet, Driver: 'bridge', Internal: true,
+        Labels: { [`${LABEL}.session`]: name, [`${LABEL}.role`]: 'service-network' },
+      });
+    } catch (e) {
+      if (e.statusCode !== 409 && !/already exists/i.test(e.message || '')) throw e;
+    }
+    await this._connectManager(n.svcNet);
+    const info = await this.docker.getNetwork(n.svcNet).inspect();
+    return info.IPAM?.Config?.[0]?.Subnet;
+  }
+
+  async _serviceContainers(name) {
+    return this.docker.listContainers({ all: true, filters: { label: [`${LABEL}.session=${name}`, `${LABEL}.role=service`] } });
   }
 
   async _startIfExists(container) {

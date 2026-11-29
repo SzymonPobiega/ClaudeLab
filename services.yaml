@@ -1,0 +1,51 @@
+# Well-known service containers that can be attached to a session (web UI > Tools > Services,
+# `cs add-service <session> <id>`, or `services: [id]` in a template).
+#
+# Each service runs as its own container next to the session, on a private network shared only with that
+# session: Claude reaches it by host name (= the id below), and the service itself has no internet or LAN access.
+# The description is given to Claude when the service is attached, so say how to connect and what it is for.
+#
+#   <id>:                       lowercase id, also the host name inside the session
+#     image: <image:tag>        any image the Docker host can pull
+#     description: <text>       shown in the UI and given to Claude
+#     env: {KEY: value}         container environment
+#     command: [args]           optional command override
+#     ports: [5672]             ports Claude may connect to (informational, listed for Claude)
+#     ui: 15672                 optional port with a web UI, offered as a preview link
+#     memory: 2g                memory limit (default 2g)
+#     cpus: 2                   CPU limit (default 2)
+#
+# Edits apply immediately to newly attached services.
+
+rabbitmq:
+  image: rabbitmq:4-management-alpine
+  description: >-
+    RabbitMQ broker for testing. AMQP at rabbitmq:5672, user guest, password guest, virtual host "/".
+    Management HTTP API at http://rabbitmq:15672 (same credentials).
+  ports: [5672, 15672]
+  ui: 15672
+  memory: 1g
+
+sqlserver:
+  image: mcr.microsoft.com/mssql/server:2022-latest
+  description: >-
+    SQL Server 2022 (Developer edition) you can use for storing data and running tests. Connect to
+    sqlserver,1433 as user sa with password "Claude-Lab-2026!" (connection string:
+    Server=sqlserver,1433;User Id=sa;Password=Claude-Lab-2026!;TrustServerCertificate=True). It takes about
+    20 seconds to accept connections after it is attached. Create your own databases as needed.
+  env:
+    ACCEPT_EULA: "Y"
+    MSSQL_SA_PASSWORD: "Claude-Lab-2026!"
+    MSSQL_PID: Developer
+  ports: [1433]
+  memory: 3g
+
+postgres:
+  image: postgres:17-alpine
+  description: >-
+    PostgreSQL 17 for storing data and tests. Connect to postgres:5432, user postgres, password postgres,
+    database postgres (URL: postgres://postgres:postgres@postgres:5432/postgres).
+  env:
+    POSTGRES_PASSWORD: postgres
+  ports: [5432]
+  memory: 1g

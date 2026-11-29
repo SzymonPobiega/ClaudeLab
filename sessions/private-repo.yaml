@@ -1,0 +1,17 @@
+# Private repositories (e.g. Particular docs). Markdown work only: no Docker engine, and locked egress, so the
+# session container can reach only Anthropic, GitHub and npm (plus allow_domains). Pick the repo per session:
+#   .\scripts\cs.ps1 new private-repo -Repo Particular/some-docs-repo -Prompt "..."
+# Services from services.yaml (RabbitMQ, SQL Server, ...) can still be attached from the Tools panel.
+description: Private repo (markdown), locked egress, no Docker
+name_prefix: private
+repo: ""
+profile: locked
+docker: false
+github_token: private         # secrets/github/private.token (Particular, fine-grained)
+remote_control: true
+allow_domains: []
+instructions: |
+  - This is a private repository. Never paste its contents into issues, PRs, gists or anything outside this repository.
+  - The work here is documentation (Markdown). There is no Docker engine in this session.
+  - Open pull requests as drafts.
+resources: { cpus: 2, memory: 4g }

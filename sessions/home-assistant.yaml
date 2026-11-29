@@ -1,0 +1,23 @@
+# Home Assistant configuration work. The session can reach exactly one LAN host: Home Assistant on the HA Green
+# (everything else on the LAN stays blocked). The token belongs to a dedicated "Claude Lab" HA admin user,
+# stored in secrets/ha/token and given to the session as HA_TOKEN (never written into the workspace).
+# If HA's IP changes (it did once after a power outage), update lan_hosts below; a DHCP reservation avoids that.
+description: Home Assistant config (HA reachable, rest of LAN blocked)
+name_prefix: ha
+repo: ""
+profile: open
+docker: false
+github_token: homeassistant   # secrets/github/homeassistant.token (only SzymonPobiega/HomeAssistant)
+lan_hosts:
+  homeassistant.local: 192.168.68.53:8123
+env:
+  HA_URL: http://homeassistant.local:8123
+secret_env:
+  HA_TOKEN: ha/token
+instructions: |
+  - You manage the user's real Home Assistant (HA Green) at $HA_URL, authenticated with the token in $HA_TOKEN, which belongs to a dedicated "Claude Lab" admin user. Use the REST and WebSocket APIs (Node 22 has a global WebSocket); the scripts in the workspace read HA_URL and HA_TOKEN from the environment. The HA MCP server is configured in .mcp.json.
+  - Only Home Assistant is reachable on the home LAN; other devices (e.g. the BroadLink at 192.168.68.58) are reachable only through HA.
+  - This controls a real home. Before changing configuration, keep a backup copy and run check_config. Ask before disruptive actions (restarts, deleting entities, automations or devices, anything that moves blinds or switches lights while people may be home).
+  - Never print the token, write it to files, or send it anywhere other than Home Assistant.
+  - This conversation was moved here from the user's Windows laptop (C:\Projects\HomeAssistant). Paths, "no Python on the machine" and the File editor ingress notes in memory refer to that laptop; you are now in a Linux container with the same files in this folder.
+resources: { cpus: 2, memory: 4g }

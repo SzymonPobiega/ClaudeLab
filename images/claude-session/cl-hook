@@ -32,4 +32,16 @@ curl -fsS --max-time 3 -X POST \
   -H "Authorization: Bearer ${CL_HOOK_TOKEN:-}" \
   --data-binary "$payload" \
   "${CL_MANAGER_URL:-http://session-manager:8080}/hooks/${CL_SESSION}" >/dev/null 2>&1 &
+
+# Services attached by the user (services.yaml) are described in services.md, written by the manager.
+# Hand it to Claude as extra context at session start and on the first prompt after it changes.
+svc=/workspace/.claude-lab/services.md
+seen="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.cl-services-seen"
+if { [ "$event" = "SessionStart" ] || [ "$event" = "UserPromptSubmit" ]; } && [ -f "$svc" ]; then
+  sum=$(md5sum < "$svc" | cut -d' ' -f1)
+  if [ "$event" = "SessionStart" ] || [ "$sum" != "$(cat "$seen" 2>/dev/null)" ]; then
+    echo "$sum" > "$seen" 2>/dev/null
+    jq -n --arg e "$event" --rawfile c "$svc" '{hookSpecificOutput: {hookEventName: $e, additionalContext: $c}}' 2>/dev/null
+  fi
+fi
 exit 0

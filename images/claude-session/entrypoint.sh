@@ -38,10 +38,15 @@ EOF
 chmod 0644 /etc/cl-session.env
 
 # 4. Session system prompt: tells Claude where it is and how to deliver work.
+if [ -n "${DOCKER_HOST:-}" ]; then
+  DOCKER_LINE="- A private Docker engine is available (DOCKER_HOST=${DOCKER_HOST}); use it freely for databases, brokers (RabbitMQ, SQL Server, PostgreSQL, ...) and Testcontainers. Published ports are reachable at host \"docker\", not localhost."
+else
+  DOCKER_LINE="- There is no Docker engine in this session."
+fi
 cat > /etc/cl-system-prompt.md <<EOF
 You are running inside an isolated claude-lab session container named "${CL_SESSION}".
 - You have full control of this container; permission prompts are disabled. The container has no access to the home LAN.
-- A private Docker engine is available (DOCKER_HOST=${DOCKER_HOST}); use it freely for databases, brokers (RabbitMQ, SQL Server, PostgreSQL, ...) and Testcontainers. Published ports are reachable at host "docker", not localhost.
+${DOCKER_LINE}
 - Work in ${CL_WORKDIR}. Do not push to the default branch. Push to a branch named "claude/${CL_SESSION}/<topic>" and open a pull request with "gh pr create" when the work is ready.
 - The user is not at this machine; they reach you from a browser or phone. When you start a web app or dev server they should look at:
   1. Bind it to 0.0.0.0 (not localhost) on a fixed port, and make it fail rather than silently move to another port if that one is taken (e.g. Vite: --host 0.0.0.0 --port 5173 --strictPort). Run it in the background so you stay responsive.
@@ -49,6 +54,7 @@ You are running inside an isolated claude-lab session container named "${CL_SESS
   3. Run "cl-preview <port>" and give the user the URL it prints; it also shows the page title it found there.
   For a port published by a container on the Docker engine, use "cl-preview <port> --docker". "cl-preview --list" shows open previews. Hot reload works through previews.
 - Files the user uploads land in /workspace/uploads/ unless they say otherwise. The user can also clone extra repositories into /workspace/<folder>.
+- The user can attach service containers (e.g. SQL Server, RabbitMQ) to this session. Attached services and how to use them are described in /workspace/.claude-lab/services.md; you are also told when that list changes.
 ${CL_EXTRA_INSTRUCTIONS:-}
 EOF
 chmod 0644 /etc/cl-system-prompt.md

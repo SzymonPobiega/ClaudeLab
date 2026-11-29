@@ -35,6 +35,7 @@ button.primary,.btn.primary{background:var(--accent);border-color:var(--accent);
     <div class="row" style="margin-top:10px">
       <select id="tpl"></select>
       <input id="nm" placeholder="name (optional)" pattern="[a-z0-9-]+" class="grow">
+      <input id="rp" placeholder="repo: owner/name (optional)" class="grow">
     </div>
     <textarea id="pr" placeholder="Initial prompt (optional)" style="margin-top:8px"></textarea>
     <div class="row" style="margin-top:8px"><button class="primary" id="create">Create</button><span class="err" id="cerr"></span></div>
@@ -49,7 +50,8 @@ const api = async (path, opts = {}) => {
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
 };
-const open = new Set(); const drafts = {}; const tools = new Set(); const vals = {}; const notes = {};
+const open = new Set(); const drafts = {}; const tools = new Set(); const vals = {}; const notes = {}; let catalog = [];
+const loadCatalog = () => api('/api/services').then(r => { catalog = r.services; }).catch(() => {});
 const saveVals = () => document.querySelectorAll('[data-k]').forEach(i => { vals[i.closest('.card').dataset.n + '/' + i.dataset.k] = i.type === 'checkbox' ? i.checked : i.value; });
 const val = (n, k, d) => esc(vals[n + '/' + k] ?? d ?? '');
 function toolsHtml(s, running) {
@@ -64,7 +66,11 @@ function toolsHtml(s, running) {
       '<input class="small" data-k="branch" placeholder="branch" value="' + val(n, 'branch') + '">' +
       '<input class="small" data-k="folder" placeholder="folder" value="' + val(n, 'folder') + '">' +
       '<button data-a="pull"' + (running ? '' : ' disabled title="Start the session first"') + '>Clone / pull</button></div>' +
-    '<div class="muted" style="margin-top:6px">Tip: drop files anywhere on this card to upload them.</div>' +
+    '<div class="row"><label>Services</label>' +
+      (s.services || []).map(x => '<span class="pv">' + esc(x.id) + '<button title="Remove service (deletes its data)" data-a="svcrm" data-id="' + esc(x.id) + '">×</button></span>').join('') +
+      '<select data-k="svc">' + catalog.filter(c => !(s.services || []).some(x => x.id === c.id)).map(c => '<option value="' + esc(c.id) + '"' + (vals[n + '/svc'] === c.id ? ' selected' : '') + ' title="' + esc(c.description) + '">' + esc(c.id) + ' (' + esc(c.image) + ')</option>').join('') + '</select>' +
+      '<button data-a="svcadd"' + (running ? '' : ' disabled title="Start the session first"') + '>Attach</button></div>' +
+    '<div class="muted" style="margin-top:6px">Services come from services.yaml; Claude is told about them on its next prompt. Tip: drop files anywhere on this card to upload them.</div>' +
     (notes[n] ? '<div class="ok">' + esc(notes[n]) + '</div>' : '') +
   '</div>';
 }
@@ -136,7 +142,18 @@ document.addEventListener('click', async ev => {
     if (a === 'send') { const i = c.querySelector('[data-a=text]'); await api('/api/sessions/' + n + '/prompt', { method: 'POST', body: { text: i.value } }); drafts[n] = ''; i.value = ''; }
     else if (a === 'interrupt') await api('/api/sessions/' + n + '/keys', { method: 'POST', body: { keys: 'Escape' } });
     else if (a === 'screen') { open.has(n) ? open.delete(n) : open.add(n); }
-    else if (a === 'tools') { tools.has(n) ? tools.delete(n) : tools.add(n); }
+    else if (a === 'tools') { if (tools.has(n)) tools.delete(n); else { tools.add(n); await loadCatalog(); } }
+    else if (a === 'svcadd') {
+      const id = vals[n + '/svc'] || catalog.find(c => !(last.sessions.find(x => x.name === n)?.services || []).some(x => x.id === c.id))?.id;
+      if (!id) throw new Error('no service selected');
+      b.disabled = true; notes[n] = 'Attaching ' + id + ' (the first time, the image is downloaded; this can take a few minutes)…'; render();
+      try { await api('/api/sessions/' + n + '/services', { method: 'POST', body: { id } }); notes[n] = id + ' attached. Claude will be told on its next prompt.'; }
+      catch (e) { notes[n] = ''; throw e; }
+    }
+    else if (a === 'svcrm') {
+      if (!confirm('Remove ' + b.dataset.id + ' from ' + n + '? Its data is deleted.')) return;
+      await api('/api/sessions/' + n + '/services/' + b.dataset.id, { method: 'DELETE' }); notes[n] = b.dataset.id + ' removed.';
+    }
     else if (a === 'pvclose') await api('/api/sessions/' + n + '/previews/' + b.dataset.slot, { method: 'DELETE' });
     else if (a === 'pvopen') {
       const win = window.open('', '_blank'); // opened synchronously so popup blockers allow it
@@ -174,7 +191,7 @@ document.addEventListener('drop', ev => {
 document.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.dataset?.a === 'text') ev.target.closest('.card').querySelector('[data-a=send]').click(); });
 $('#create').onclick = async () => {
   $('#cerr').textContent = ''; $('#create').disabled = true;
-  try { await api('/api/sessions', { method: 'POST', body: { template: $('#tpl').value, name: $('#nm').value || undefined, prompt: $('#pr').value || undefined } }); $('#nm').value = ''; $('#pr').value = ''; refresh(); }
+  try { await api('/api/sessions', { method: 'POST', body: { template: $('#tpl').value, name: $('#nm').value || undefined, repo: $('#rp').value.trim() || undefined, prompt: $('#pr').value || undefined } }); $('#nm').value = ''; $('#rp').value = ''; $('#pr').value = ''; refresh(); }
   catch (e) { $('#cerr').textContent = e.message; } finally { $('#create').disabled = false; }
 };
 api('/api/templates').then(({ templates, errors }) => {
