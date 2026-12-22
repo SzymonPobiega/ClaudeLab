@@ -2,13 +2,24 @@
 // A session "x" is: network cl-x-net, volumes cl-x-ws / cl-x-state / cl-x-docker,
 // container cl-x-dind (optional, privileged Docker engine) and container cl-x (Claude Code).
 import crypto from 'node:crypto';
-import { PassThrough } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import { NAME_RE, parseMemory, readSecret } from './templates.js';
-import { tarFile, workspaceSegments } from './files.js';
+import { tarFile, tarStream, workspaceSegments } from './files.js';
 
 const LABEL = 'io.claude-lab';
 export const REPO_RE = /^([\w.-]+\/[\w.-]+|https:\/\/[\w.@:/-]+|git@[\w.-]+:[\w./-]+)$/;
 export const BRANCH_RE = /^[\w][\w./-]*$/;
+
+/**
+ * Cleans up a pasted repository reference: trims whitespace and trailing slashes, and turns
+ * "github.com/o/r" or a browser URL such as "https://github.com/o/r/tree/main" into "o/r".
+ */
+export function normalizeRepo(input) {
+  let r = String(input ?? '').trim().replace(/\/+$/, '');
+  const gh = r.match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:\/(?:tree|blob|pull|issues)(?:\/.*)?)?$/i);
+  if (gh) r = `${gh[1]}/${gh[2]}`;
+  return r;
+}
 export const SEND_KEYS = new Set(['Escape', 'Enter', 'C-c', 'Up', 'Down', 'Left', 'Right', 'Tab', 'BTab', 'y', 'n', '1', '2', '3', '4']);
 
 export class SessionError extends Error {
@@ -229,11 +240,26 @@ export class SessionManager {
     return { path: `/workspace/${segs.join('/')}`, size: data.length };
   }
 
+  /** Streams `size` bytes from `source` to /workspace/<relPath> without buffering the whole file. */
+  async uploadStream(name, relPath, source, size) {
+    this._require(name);
+    let segs;
+    try { segs = workspaceSegments(relPath); } catch (e) { throw new SessionError(e.message); }
+    const tar = Readable.from(tarStream(segs, source, size));
+    try {
+      await this.docker.getContainer(names(name).session).putArchive(tar, { path: '/workspace' });
+    } catch (e) {
+      throw new SessionError(`upload failed: ${e.message}`, e.statusCode === 404 ? 404 : 500);
+    }
+    return { path: `/workspace/${segs.join('/')}`, size };
+  }
+
   /**
    * Clones a repository into /workspace/<dir>, or fast-forwards it if it is already there.
    * Uses the session's own GitHub token (gh credential helper set up by the entrypoint).
    */
   async pullRepo(name, { repo, branch, dir } = {}) {
+    repo = normalizeRepo(repo); branch = String(branch ?? '').trim(); dir = String(dir ?? '').trim();
     const s = this.store.get(name);
     if (!s) throw new SessionError(`no session "${name}"`, 404);
     if (s.container !== 'running') throw new SessionError('session is not running; start it first', 409);
@@ -263,7 +289,11 @@ export class SessionManager {
       env: [`T=${target}`, `U=${url}`, `B=${branch || ''}`, 'GIT_TERMINAL_PROMPT=0'],
     });
     const output = (r.stdout + r.stderr).trim().slice(-4000);
-    if (r.exitCode !== 0) throw new SessionError(`git failed (exit ${r.exitCode}): ${output}`, 422);
+    if (r.exitCode !== 0) {
+      const hint = /could not read Username|Repository not found|Authentication failed/i.test(output)
+        ? 'the repository does not exist, or this session\'s GitHub token cannot access it. ' : '';
+      throw new SessionError(`git failed (exit ${r.exitCode}): ${hint}${output}`, 422);
+    }
     return { path: target, output };
   }
 
@@ -313,8 +343,9 @@ export class SessionManager {
       CL_INITIAL_PROMPT: prompt || t.prompt,
       CL_EXTRA_INSTRUCTIONS: t.instructions,
       CL_ALLOW_DOMAINS: t.allowDomains.join(' '),
-      CL_GIT_NAME: t.git.name || `claude-lab (${name})`,
-      CL_GIT_EMAIL: t.git.email || 'claude-lab@users.noreply.github.com',
+      // Empty: the session uses the GitHub token owner's noreply address (see the entrypoint).
+      CL_GIT_NAME: t.git.name || '',
+      CL_GIT_EMAIL: t.git.email || '',
       CL_MANAGER_URL: 'http://session-manager:8080',
       CL_HOOK_TOKEN: hookToken,
     };
@@ -333,11 +364,22 @@ export class SessionManager {
     else if (apiKey) vars.ANTHROPIC_API_KEY = apiKey;
     else throw new SessionError('no Claude credentials: put a token in secrets/claude/oauth_token (claude setup-token) or secrets/claude/api_key', 500);
 
-    if (t.githubToken) {
-      const gh = readSecret(sd, `github/${t.githubToken}.token`);
-      if (!gh) throw new SessionError(`missing secrets/github/${t.githubToken}.token`, 500);
-      vars.GH_TOKEN = gh;
+    // GitHub tokens: GH_TOKEN is the "*" token; with per-repo tokens, each distinct secret goes into
+    // CL_GH_TOKEN_<i> and CL_GH_TOKENS maps patterns to those variables (read by cl-gh-token in the session).
+    const ghTokens = t.githubTokens || (t.githubToken ? { '*': t.githubToken } : {});
+    const ghVar = {}; const map = [];
+    for (const [pat, secret] of Object.entries(ghTokens)) {
+      if (!ghVar[secret]) {
+        const v = readSecret(sd, `github/${secret}.token`);
+        if (!v) throw new SessionError(`missing secrets/github/${secret}.token`, 500);
+        ghVar[secret] = `CL_GH_TOKEN_${Object.keys(ghVar).length}`;
+        vars[ghVar[secret]] = v;
+      }
+      map.push(`${pat}=${ghVar[secret]}`);
+      if (pat === '*') vars.GH_TOKEN = vars[ghVar[secret]];
     }
+    if (map.some(m => !m.startsWith('*='))) vars.CL_GH_TOKENS = map.join(' ');
+    else for (const k of Object.values(ghVar)) delete vars[k];
     for (const k of Object.keys(vars)) if (vars[k] === undefined || vars[k] === null) vars[k] = '';
     return { vars, hookToken };
   }

@@ -6,10 +6,13 @@ repo: ""
 profile: open
 docker: true
 github_token: public          # secrets/github/public.token (public repos only, no private access)
+# Extra tokens for specific private repositories (see docs/github-token.md), e.g.:
+github_tokens:
+  Particular/ParticularTools: particular
+  Particular/DocsEngine: particular
+  Particular/Platform: particular
 remote_control: true
 services: []                   # services.yaml entries to attach at creation, e.g. [rabbitmq]
-git:
-  name: Claude (claude-lab)
-  email: claude-lab@users.noreply.github.com
+# Commits use the token owner's GitHub noreply address unless git.name / git.email are set here.
 resources: { cpus: 4, memory: 8g }
 dind_resources: { cpus: 4, memory: 8g }

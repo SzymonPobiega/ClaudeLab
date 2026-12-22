@@ -4,9 +4,11 @@ import http from 'node:http';
 import httpProxy from 'http-proxy';
 import { authorize, safeEqual } from './auth.js';
 import { safeFileName } from './files.js';
+import { listRepos, parseGitPath, serveGit } from './git-http.js';
 import { applyHook } from './hooks.js';
 import { SessionError, names } from './sessions.js';
 import { publicSession } from './store.js';
+import { serveTerminalPage } from './terminal-page.js';
 import { renderUi } from './ui.js';
 
 const json = (res, status, body) => {
@@ -111,9 +113,29 @@ export function createServer({ config, store, sessions, previews, services, getC
       return json(res, 403, { error: `cross-origin request from ${req.headers.origin} refused` });
     }
 
+    // Read-only git fetch from a session workspace (git-http.js). git sends no Origin header.
+    const g = parseGitPath(p, req.method, url.search.slice(1));
+    if (g) {
+      const text = (status, msg) => { res.writeHead(status, { 'Content-Type': 'text/plain' }); res.end(msg + '\n'); };
+      if (g.error) return text(g.status, g.error);
+      const s = store.get(g.session);
+      if (!s) return text(404, `no session "${g.session}"`);
+      if (s.container !== 'running') return text(409, `session "${g.session}" is not running; start it first`);
+      const body = req.method === 'POST' ? await readRaw(req, 64 * 1048576) : Buffer.alloc(0);
+      console.log(`[git] ${a.who} fetch ${g.session}/${g.folder} ${g.rest}`);
+      return serveGit(sessions.docker, names(g.session).session, { ...g, req, query: url.search.slice(1), body }, res);
+    }
+    m = p.match(/^\/api\/sessions\/([a-z0-9-]+)\/git$/);
+    if (m && req.method === 'GET') {
+      const repos = await listRepos(sessions, m[1]);
+      return json(res, 200, { remote: m[1], repos: repos.map(r => ({ ...r, url: `${config.publicUrl}/git/${m[1]}/${r.folder}` })) });
+    }
+
     const name = sessionFromPath(p);
     if (name) {
       if (!store.has(name)) return json(res, 404, { error: `no session "${name}"` });
+      // ttyd's page, with working copy to the clipboard (terminal-page.js).
+      if (req.method === 'GET' && new RegExp(`^/s/${name}/(index\\.html)?$`).test(p)) return serveTerminalPage(terminalTarget(name), req, res);
       return proxy.web(req, res, { target: terminalTarget(name) });
     }
 
@@ -126,7 +148,7 @@ export function createServer({ config, store, sessions, previews, services, getC
       return json(res, 200, { templates: [...getTemplates().values()], errors: getTemplateErrors() });
     }
     if (p === '/api/sessions' && req.method === 'GET') {
-      return json(res, 200, { sessions: store.list().map(s => publicSession(s, config.publicUrl)), maxRunning: config.maxRunningSessions, user: a.who });
+      return json(res, 200, { sessions: store.list().map(s => publicSession(s, config.publicUrl)), maxRunning: config.maxRunningSessions, uploadLimitBytes: config.uploadLimitBytes, user: a.who });
     }
     if (p === '/api/services' && req.method === 'GET') {
       return json(res, 200, { services: [...getCatalog().values()].map(({ env, ...rest }) => rest), errors: getServiceErrors() });
@@ -171,8 +193,14 @@ export function createServer({ config, store, sessions, previews, services, getC
         if (!fname) return json(res, 400, { error: 'give ?path=dir/file.ext, or ?path=dir/&name=file.ext' });
         try { rel = (rel || 'uploads/') + safeFileName(fname); } catch (e) { return json(res, 400, { error: e.message }); }
       }
-      const data = await readRaw(req, config.uploadLimitBytes);
-      const r = await sessions.upload(m[1], rel, data);
+      // Streamed into the container; the size is checked before any of the body is read.
+      const size = Number(req.headers['content-length']);
+      if (!Number.isSafeInteger(size) || size < 0) return json(res, 411, { error: 'Content-Length is required' });
+      if (size > config.uploadLimitBytes) {
+        res.setHeader('Connection', 'close');
+        return json(res, 413, { error: `file is ${Math.round(size / 1048576)} MB; the limit is ${Math.round(config.uploadLimitBytes / 1048576)} MB (UPLOAD_LIMIT_MB)` });
+      }
+      const r = await sessions.uploadStream(m[1], rel, req, size);
       console.log(`[upload] ${m[1]} ${r.path} (${r.size} bytes)`);
       return json(res, 201, r);
     }

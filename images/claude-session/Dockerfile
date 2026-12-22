@@ -50,11 +50,13 @@ RUN usermod -l claude -d /home/claude -m node && groupmod -n claude node \
 COPY managed-settings.json /etc/claude-code/managed-settings.json
 COPY cl-hook /usr/local/bin/cl-hook
 COPY cl-preview /usr/local/bin/cl-preview
+COPY cl-gh-token cl-git-credential /usr/local/bin/
+COPY gh-wrapper /usr/local/bin/gh
 COPY firewall.sh /usr/local/sbin/cl-firewall
 COPY entrypoint.sh /usr/local/sbin/cl-entrypoint
 COPY start-claude.sh /usr/local/bin/cl-start-claude
 COPY tmux.conf /etc/tmux.conf
-RUN chmod 0755 /usr/local/bin/cl-hook /usr/local/bin/cl-preview /usr/local/sbin/cl-firewall /usr/local/sbin/cl-entrypoint /usr/local/bin/cl-start-claude \
+RUN chmod 0755 /usr/local/bin/cl-hook /usr/local/bin/cl-preview /usr/local/bin/cl-gh-token /usr/local/bin/cl-git-credential /usr/local/bin/gh /usr/local/sbin/cl-firewall /usr/local/sbin/cl-entrypoint /usr/local/bin/cl-start-claude \
     && chmod 0644 /etc/claude-code/managed-settings.json
 
 ENV CLAUDE_CONFIG_DIR=/home/claude/.claude-state \

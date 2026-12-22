@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Wrapper for the GitHub CLI (installed as /usr/local/bin/gh, ahead of /usr/bin/gh on PATH).
+# When the template gives several tokens (CL_GH_TOKENS), it picks the one for the repository the command is
+# about: -R/--repo, a github.com URL argument, "gh api repos/OWNER/NAME/...", or the current repo's origin.
+real="${CL_GH_REAL:-/usr/bin/gh}"
+if [ -n "${CL_GH_TOKENS:-}" ]; then
+  repo=""; prev=""
+  for a in "$@"; do
+    case "$prev" in -R|--repo) repo="$a" ;; esac
+    case "$a" in
+      --repo=*) repo="${a#--repo=}" ;;
+      https://github.com/*/*) [ -z "$repo" ] && repo="${a#https://github.com/}" ;;
+      repos/*/*|/repos/*/*) if [ -z "$repo" ]; then r="${a#/}"; repo="${r#repos/}"; fi ;;
+    esac
+    prev="$a"
+  done
+  if [ -z "$repo" ]; then
+    url="$(git remote get-url origin 2>/dev/null || true)"
+    case "$url" in *github.com[:/]*) repo="${url#*github.com[:/]}" ;; esac
+  fi
+  repo="${repo#github.com/}"; repo="${repo%%\?*}"
+  repo="$(printf '%s' "$repo" | cut -d/ -f1-2)"
+  tok="$(/usr/local/bin/cl-gh-token "$repo")"
+  [ -n "$tok" ] && export GH_TOKEN="$tok"
+fi
+exec "$real" "$@"

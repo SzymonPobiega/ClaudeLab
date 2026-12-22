@@ -45,6 +45,16 @@ export function normalizeTemplate(id, raw, defaults) {
   if (!['open', 'locked'].includes(t.profile)) throw new TemplateError(`${id}: profile must be "open" or "locked"`);
   if (t.repo && !/^([\w.-]+\/[\w.-]+|https:\/\/\S+|git@\S+)$/.test(t.repo)) throw new TemplateError(`${id}: repo must be owner/name or a git URL`);
   if (t.githubToken !== null && !/^[\w.-]+$/.test(String(t.githubToken))) throw new TemplateError(`${id}: github_token must be a secret name`);
+  // Several tokens: { "Owner/repo": name, "Owner/*": name, "*": name }; github_token is shorthand for "*".
+  const gt = raw.github_tokens ?? {};
+  if (!gt || typeof gt !== 'object' || Array.isArray(gt)) throw new TemplateError(`${id}: github_tokens must be a mapping`);
+  t.githubTokens = { ...gt };
+  if (t.githubToken !== null && !('*' in t.githubTokens)) t.githubTokens['*'] = t.githubToken;
+  for (const [pat, name] of Object.entries(t.githubTokens)) {
+    if (!/^(\*|[\w.-]+\/\*|[\w.-]+\/[\w.-]+)$/.test(pat)) throw new TemplateError(`${id}: github_tokens key "${pat}" must be owner/repo, owner/* or *`);
+    if (!/^[\w.-]+$/.test(String(name))) throw new TemplateError(`${id}: github_tokens["${pat}"] must be a secret name`);
+  }
+  t.githubToken = t.githubTokens['*'] ?? null;
   for (const [k, r] of [['resources', t.resources], ['dind_resources', t.dindResources]]) {
     if (!(r.cpus > 0)) throw new TemplateError(`${id}: ${k}.cpus must be > 0`);
     if (!MEMORY_RE.test(r.memory)) throw new TemplateError(`${id}: ${k}.memory must look like 8g or 512m`);

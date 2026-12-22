@@ -104,3 +104,42 @@ test('control plane refuses cross-origin writes from preview pages', () => {
   assert.equal(originAllowed(r('http://localhost:9001', 'localhost:8080'), pub), false);
   assert.equal(originAllowed(r('https://evil.example'), pub), false);
 });
+
+test('normalizeRepo cleans up pasted repository references', async () => {
+  const { normalizeRepo, REPO_RE } = await import('../src/sessions.js');
+  const cases = {
+    'owner/repo': 'owner/repo',
+    '  owner/repo \n': 'owner/repo',
+    'github.com/owner/repo': 'owner/repo',
+    'https://github.com/owner/repo/': 'owner/repo',
+    'https://github.com/owner/repo.git': 'owner/repo',
+    'https://github.com/owner/my.repo/tree/main/docs': 'owner/my.repo',
+    'https://gitlab.com/owner/repo.git': 'https://gitlab.com/owner/repo.git',
+    'git@github.com:owner/repo.git': 'git@github.com:owner/repo.git',
+  };
+  for (const [input, want] of Object.entries(cases)) {
+    assert.equal(normalizeRepo(input), want, input);
+    assert.ok(REPO_RE.test(normalizeRepo(input)), input);
+  }
+});
+
+test('tarStream produces the same archive as tarFile and checks the size', async () => {
+  const { tarFile, tarStream } = await import('../src/files.js');
+  const data = Buffer.from('x'.repeat(1300));
+  const collect = async (gen) => { const out = []; for await (const c of gen) out.push(c); return Buffer.concat(out); };
+  const fixed = tarFile(['a', 'b.bin'], data, {});
+  const streamed = await collect(tarStream(['a', 'b.bin'], [data.subarray(0, 700), data.subarray(700)], data.length));
+  // mtime may differ by a second between the two calls; compare everything else.
+  const strip = b => { const c = Buffer.from(b); for (const off of [0, 512]) { c.fill(0, off + 136, off + 156); } return c; };
+  assert.deepEqual(strip(streamed), strip(fixed));
+  await assert.rejects(collect(tarStream(['f'], [data], 10)), /larger than/);
+  await assert.rejects(collect(tarStream(['f'], [data], 5000)), /ended after/);
+});
+
+test('terminal page gets the clipboard script', async () => {
+  const { injectClipboard, CLIPBOARD_SCRIPT } = await import('../src/terminal-page.js');
+  const html = injectClipboard('<html><body><div id="terminal-container"></div></body></html>');
+  assert.match(html, /registerOscHandler\(52,[\s\S]*<\/script><\/body><\/html>$/);
+  new Function(CLIPBOARD_SCRIPT.replace(/^<script>|<\/script>$/g, '')); // valid JavaScript
+  assert.ok(injectClipboard('<p>no body').endsWith('</script>'));
+});

@@ -85,11 +85,28 @@ as_claude() { env HOME=/home/claude USER=claude "${DROP[@]}" "$@"; }
 # 8. Git identity, GitHub auth and first clone (as claude).
 as_claude bash -euo pipefail -c '
   cd /home/claude
-  git config --global user.name  "${CL_GIT_NAME:-claude-lab ($CL_SESSION)}"
-  git config --global user.email "${CL_GIT_EMAIL:-claude-lab@users.noreply.github.com}"
+  # Commit identity. Default: the private noreply address of the GitHub token owner (<id>+<login>@users.noreply.github.com),
+  # so commits are credited to them. Never use <name>@users.noreply.github.com: that belongs to the GitHub user <name>.
+  # The legacy default claude-lab@users.noreply.github.com belongs to a stranger and is ignored.
+  email="${CL_GIT_EMAIL:-}"; gname="${CL_GIT_NAME:-}"
+  [ "$email" = "claude-lab@users.noreply.github.com" ] && email=""
+  if [ -z "$email" ] && [ -n "${GH_TOKEN:-}" ]; then
+    id="$(gh api user --jq .id 2>/dev/null || true)"; login="$(gh api user --jq .login 2>/dev/null || true)"
+    if [ -n "$id" ] && [ -n "$login" ]; then email="${id}+${login}@users.noreply.github.com"; gname="${gname:-$login}"; fi
+  fi
+  [ -z "$email" ] && email="claude-lab@${CL_SESSION}.invalid"   # .invalid is reserved: no account can ever own it
+  git config --global user.name  "${gname:-claude-lab ($CL_SESSION)}"
+  git config --global user.email "$email"
+  echo "[cl-entrypoint] git identity: ${gname:-claude-lab ($CL_SESSION)} <$email>"
   git config --global init.defaultBranch main
   git config --global --add safe.directory "*"
-  if [ -n "${GH_TOKEN:-}" ]; then gh auth setup-git >/dev/null 2>&1 || true; fi
+  # git asks cl-git-credential, which picks the token per repository (see cl-gh-token).
+  git config --global --unset-all credential.https://github.com.helper || true
+  if [ -n "${GH_TOKEN:-}${CL_GH_TOKENS:-}" ]; then
+    git config --global --add credential.https://github.com.helper ""
+    git config --global --add credential.https://github.com.helper "!/usr/local/bin/cl-git-credential"
+    git config --global credential.https://github.com.useHttpPath true
+  fi
   if [ -n "${CL_REPO:-}" ] && [ ! -d "$CL_WORKDIR/.git" ]; then
     echo "[cl-entrypoint] cloning $CL_REPO into $CL_WORKDIR"
     case "$CL_REPO" in

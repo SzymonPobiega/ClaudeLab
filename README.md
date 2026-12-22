@@ -104,11 +104,27 @@ Phone notifications fire 30 s after a session starts waiting (so nothing fires w
 
 **Uploads** put files into the session's workspace (default `/workspace/uploads/`, which Claude knows about):
 web UI → *Tools* (file picker, or drag files onto a session card), or `.\scripts\cs.ps1 upload <session> <file> [-Dir folder]`.
-Limit 200 MB per file (`UPLOAD_LIMIT_MB`).
+Limit 4 GB per file (`UPLOAD_LIMIT_MB`); files are streamed into the container, not held in memory.
 
 **Extra repositories**: clone a repo into `/workspace/<folder>`, or fast-forward it if it is already there, using the
 session's own GitHub token: web UI → *Tools* → *Clone / pull*, or
 `.\scripts\cs.ps1 pull <session> owner/repo [-Branch b] [-Dir folder]`. Then tell Claude where it is.
+
+**Fetching a session's work to your laptop**: a session can stay without push rights it should not have (for
+example the GitHub "workflows" permission, which would let a hijacked session plant a workflow that reads the
+repository's secrets). Your laptop fetches the commits over the tailnet, you review them, and you push with your
+own credentials. Web UI → *Tools* → *Fetch commands* prints the commands for each repository in `/workspace`:
+
+```
+git remote add <session> https://<host>.ts.net/git/<session>/<folder>
+git fetch <session>
+git diff origin/HEAD...<session>/<branch> -- .github/workflows
+git push origin <session>/<branch>:refs/heads/<branch>
+```
+
+This is git's normal smart HTTP protocol (git-http-backend runs inside the session), with the same sign-in as the
+UI: Tailscale identity, or `git -c http.extraHeader="Authorization: Bearer <token>"`. It is read-only: pushing to
+the session is refused. Review before you build or run the fetched code on the laptop.
 
 ## Services (SQL Server, RabbitMQ, ...)
 
@@ -149,6 +165,9 @@ description: shown in UI/HA
 repo: owner/name            # or a git URL; overridable per session ("repo" in POST /api/sessions)
 branch: main                # optional
 github_token: public        # secrets/github/<name>.token, or null for none
+github_tokens:              # optional per-repo tokens; most specific wins, github_token is the "*" fallback
+  Particular/some-private-repo: particular
+  SomeOrg/*: someorg
 profile: open               # open: internet, no LAN | locked: allowlist only (Anthropic, GitHub, registries)
 allow_domains: []           # extra domains for locked
 docker: true                # private Docker engine sidecar
@@ -182,6 +201,8 @@ All endpoints need `Authorization: Bearer <secrets/manager/api_token>` (or the T
 | DELETE | `/api/sessions/<s>/previews/<slot>` | |
 | POST | `/api/sessions/<s>/files?path=dir/name.ext` | raw file body (or `?path=dir/&name=file.ext`) |
 | POST | `/api/sessions/<s>/repos` | `{repo, branch?, dir?}`: clone into `/workspace/<dir>` or fast-forward |
+| GET | `/api/sessions/<s>/git` | git repositories in `/workspace` with their fetch URLs |
+| GET / POST | `/git/<s>/<folder>/...` | read-only git smart HTTP (`git fetch`/`git clone`); receive-pack is refused |
 | GET | `/api/services` | catalog from services.yaml |
 | GET / POST | `/api/sessions/<s>/services` | POST `{id}` attaches a catalog service |
 | DELETE | `/api/sessions/<s>/services/<id>` | removes it (and its data) |

@@ -30,6 +30,7 @@ button.primary,.btn.primary{background:var(--accent);border-color:var(--accent);
 <header><h1>Claude Lab</h1><span class="muted" id="summary"></span></header>
 <main>
   <div id="sessions"></div>
+  <input type="file" id="picker" multiple hidden>
   <div class="card">
     <div class="name">New session</div>
     <div class="row" style="margin-top:10px">
@@ -50,7 +51,7 @@ const api = async (path, opts = {}) => {
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
 };
-const open = new Set(); const drafts = {}; const tools = new Set(); const vals = {}; const notes = {}; let catalog = [];
+const open = new Set(); const drafts = {}; const tools = new Set(); const vals = {}; const notes = {}; const errs = {}; const busy = {}; let pickFor = null; let catalog = [];
 const loadCatalog = () => api('/api/services').then(r => { catalog = r.services; }).catch(() => {});
 const saveVals = () => document.querySelectorAll('[data-k]').forEach(i => { vals[i.closest('.card').dataset.n + '/' + i.dataset.k] = i.type === 'checkbox' ? i.checked : i.value; });
 const val = (n, k, d) => esc(vals[n + '/' + k] ?? d ?? '');
@@ -61,15 +62,17 @@ function toolsHtml(s, running) {
       '<label style="min-width:0"><input type="checkbox" data-k="docker"' + (vals[n + '/docker'] ? ' checked' : '') + (s.docker === false ? ' disabled' : '') + '> on Docker engine</label>' +
       '<button data-a="pvopen">Open preview</button></div>' +
     '<div class="row"><label>Upload</label><input class="grow" data-k="dir" placeholder="folder in /workspace" value="' + val(n, 'dir', 'uploads') + '">' +
-      '<input type="file" multiple data-a="upload" style="max-width:230px"></div>' +
+      '<button data-a="pick"' + (busy[n] ? ' disabled' : '') + '>' + (busy[n] === 'upload' ? 'Uploading…' : 'Choose files…') + '</button></div>' +
     '<div class="row"><label>Repo</label><input class="grow" data-k="repo" placeholder="owner/name or git URL" value="' + val(n, 'repo') + '">' +
       '<input class="small" data-k="branch" placeholder="branch" value="' + val(n, 'branch') + '">' +
       '<input class="small" data-k="folder" placeholder="folder" value="' + val(n, 'folder') + '">' +
-      '<button data-a="pull"' + (running ? '' : ' disabled title="Start the session first"') + '>Clone / pull</button></div>' +
+      '<button data-a="pull"' + (!running ? ' disabled title="Start the session first"' : busy[n] ? ' disabled' : '') + '>' + (busy[n] === 'pull' ? 'Working…' : 'Clone / pull') + '</button></div>' +
+    '<div class="row"><label>Laptop</label><button data-a="gitremotes"' + (!running ? ' disabled title="Start the session first"' : '') + '>Fetch commands</button>' +
+      '<span class="muted">fetch the session commits into your own clone, review, push from there</span></div>' +
     '<div class="row"><label>Services</label>' +
       (s.services || []).map(x => '<span class="pv">' + esc(x.id) + '<button title="Remove service (deletes its data)" data-a="svcrm" data-id="' + esc(x.id) + '">×</button></span>').join('') +
       '<select data-k="svc">' + catalog.filter(c => !(s.services || []).some(x => x.id === c.id)).map(c => '<option value="' + esc(c.id) + '"' + (vals[n + '/svc'] === c.id ? ' selected' : '') + ' title="' + esc(c.description) + '">' + esc(c.id) + ' (' + esc(c.image) + ')</option>').join('') + '</select>' +
-      '<button data-a="svcadd"' + (running ? '' : ' disabled title="Start the session first"') + '>Attach</button></div>' +
+      '<button data-a="svcadd"' + (!running ? ' disabled title="Start the session first"' : busy[n] ? ' disabled' : '') + '>Attach</button></div>' +
     '<div class="muted" style="margin-top:6px">Services come from services.yaml; Claude is told about them on its next prompt. Tip: drop files anywhere on this card to upload them.</div>' +
     (notes[n] ? '<div class="ok">' + esc(notes[n]) + '</div>' : '') +
   '</div>';
@@ -77,8 +80,11 @@ function toolsHtml(s, running) {
 async function uploadFiles(n, files) {
   const dir = String(vals[n + '/dir'] ?? 'uploads').replace(/^\\/+|\\/+$/g, '');
   const done = [];
+  const limit = last?.uploadLimitBytes;
+  const big = limit ? files.filter(f => f.size > limit) : [];
+  if (big.length) throw new Error(big.map(f => f.name + ' is ' + Math.round(f.size / 1048576) + ' MB').join(', ') + '; the upload limit is ' + Math.round(limit / 1048576) + ' MB (UPLOAD_LIMIT_MB)');
   for (const f of files) {
-    notes[n] = 'Uploading ' + f.name + '…'; render();
+    notes[n] = 'Uploading ' + f.name + ' (' + (f.size / 1048576).toFixed(1) + ' MB)…'; render();
     const r = await fetch('/api/sessions/' + n + '/files?path=' + encodeURIComponent((dir ? dir + '/' : '') + f.name), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: f });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(f.name + ': ' + (j.error || r.statusText));
@@ -109,9 +115,9 @@ function card(s) {
       '<span class="grow"></span><button class="danger" data-a="delete">Delete</button></div>' +
     (tools.has(s.name) ? toolsHtml(s, running) : '') +
     (open.has(s.name) ? '<pre data-screen>loading…</pre>' : '') +
-    '<div class="err" data-err></div></div>';
+    '<div class="err" data-err>' + esc(errs[s.name] || '') + '</div></div>';
 }
-let last = null;
+let last = null; let lastHtml = '';
 function render() {
   if (!last) return;
   const { sessions, maxRunning, user } = last;
@@ -120,8 +126,10 @@ function render() {
   const ae = document.activeElement;
   const focused = ae?.dataset?.a === 'text' ? [ae.closest('.card').dataset.n, '[data-a=text]']
     : ae?.dataset?.k && ae.type !== 'checkbox' ? [ae.closest('.card').dataset.n, '[data-k="' + ae.dataset.k + '"]'] : null;
-  $('#sessions').innerHTML = sessions.map(card).join('') || '<p class="muted">No sessions yet.</p>';
+  const html = sessions.map(card).join('') || '<p class="muted">No sessions yet.</p>';
   $('#summary').textContent = sessions.filter(s => s.container === 'running').length + '/' + maxRunning + ' running · ' + user;
+  if (html === lastHtml) return;
+  lastHtml = html; $('#sessions').innerHTML = html;
   if (focused) { const i = document.querySelector('[data-n="' + focused[0] + '"] ' + focused[1]); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
 }
 async function refresh() {
@@ -136,8 +144,10 @@ async function refresh() {
 }
 document.addEventListener('click', async ev => {
   const b = ev.target.closest('[data-a]'); if (!b || b.tagName === 'INPUT' || b.tagName === 'A') return;
-  const c = b.closest('.card'); const n = c?.dataset.n; const a = b.dataset.a; const err = c?.querySelector('[data-err]');
+  const c = b.closest('.card'); const n = c?.dataset.n; const a = b.dataset.a;
   saveVals();
+  if (a === 'pick') { pickFor = n; $('#picker').click(); return; }
+  if (n) { errs[n] = ''; render(); }
   try {
     if (a === 'send') { const i = c.querySelector('[data-a=text]'); await api('/api/sessions/' + n + '/prompt', { method: 'POST', body: { text: i.value } }); drafts[n] = ''; i.value = ''; }
     else if (a === 'interrupt') await api('/api/sessions/' + n + '/keys', { method: 'POST', body: { keys: 'Escape' } });
@@ -146,13 +156,24 @@ document.addEventListener('click', async ev => {
     else if (a === 'svcadd') {
       const id = vals[n + '/svc'] || catalog.find(c => !(last.sessions.find(x => x.name === n)?.services || []).some(x => x.id === c.id))?.id;
       if (!id) throw new Error('no service selected');
-      b.disabled = true; notes[n] = 'Attaching ' + id + ' (the first time, the image is downloaded; this can take a few minutes)…'; render();
+      busy[n] = 'svc'; notes[n] = 'Attaching ' + id + ' (the first time, the image is downloaded; this can take a few minutes)…'; render();
       try { await api('/api/sessions/' + n + '/services', { method: 'POST', body: { id } }); notes[n] = id + ' attached. Claude will be told on its next prompt.'; }
-      catch (e) { notes[n] = ''; throw e; }
+      catch (e) { notes[n] = ''; throw e; } finally { delete busy[n]; }
     }
     else if (a === 'svcrm') {
       if (!confirm('Remove ' + b.dataset.id + ' from ' + n + '? Its data is deleted.')) return;
       await api('/api/sessions/' + n + '/services/' + b.dataset.id, { method: 'DELETE' }); notes[n] = b.dataset.id + ' removed.';
+    }
+    else if (a === 'gitremotes') {
+      const r = await api('/api/sessions/' + n + '/git');
+      if (!r.repos.length) throw new Error('no git repositories directly under /workspace');
+      notes[n] = ['In your clone of the repository on your laptop (read-only: pushing to the session is refused):'].concat(r.repos.map(x => [
+        '', '# ' + x.folder + ' (session is on ' + x.branch + ': ' + x.head + ')',
+        'git remote add ' + r.remote + ' ' + x.url,
+        'git fetch ' + r.remote,
+        'git log --oneline origin/HEAD..' + r.remote + '/' + x.branch,
+        'git diff origin/HEAD...' + r.remote + '/' + x.branch + ' -- .github/workflows',
+        'git push origin ' + r.remote + '/' + x.branch + ':refs/heads/' + x.branch].join('\\n'))).join('\\n');
     }
     else if (a === 'pvclose') await api('/api/sessions/' + n + '/previews/' + b.dataset.slot, { method: 'DELETE' });
     else if (a === 'pvopen') {
@@ -164,29 +185,35 @@ document.addEventListener('click', async ev => {
       } catch (e) { win?.close(); throw e; }
     }
     else if (a === 'pull') {
-      b.disabled = true; notes[n] = 'Cloning ' + vals[n + '/repo'] + '…'; render();
+      const repo = String(vals[n + '/repo'] || '').trim();
+      if (!repo) throw new Error('enter a repo (owner/name or git URL)');
+      busy[n] = 'pull'; notes[n] = 'Cloning / pulling ' + repo + '…'; render();
       try {
-        const r = await api('/api/sessions/' + n + '/repos', { method: 'POST', body: { repo: vals[n + '/repo'], branch: vals[n + '/branch'] || undefined, dir: vals[n + '/folder'] || undefined } });
+        const r = await api('/api/sessions/' + n + '/repos', { method: 'POST', body: { repo, branch: String(vals[n + '/branch'] || '').trim() || undefined, dir: String(vals[n + '/folder'] || '').trim() || undefined } });
         notes[n] = r.output;
-      } catch (e) { notes[n] = ''; throw e; }
+      } catch (e) { notes[n] = ''; throw e; } finally { delete busy[n]; }
     }
     else if (a === 'delete') { if (!confirm('Delete session ' + n + ' and its workspace?')) return; await api('/api/sessions/' + n, { method: 'DELETE' }); }
     else await api('/api/sessions/' + n + '/' + a, { method: 'POST' });
     refresh();
-  } catch (e) { if (err) err.textContent = e.message; }
+  } catch (e) { if (n) { errs[n] = e.message; render(); } else alert(e.message); }
 });
-async function uploadTo(c, files) {
-  const n = c.dataset.n; tools.add(n);
-  try { await uploadFiles(n, files); } catch (e) { notes[n] = ''; render(); const err = document.querySelector('[data-n="' + n + '"] [data-err]'); if (err) err.textContent = e.message; return; }
-  refresh();
+async function uploadTo(n, files) {
+  if (!n || !files.length) return;
+  if (busy[n]) { errs[n] = 'wait for the current ' + busy[n] + ' to finish'; return render(); }
+  tools.add(n); errs[n] = ''; busy[n] = 'upload';
+  try { await uploadFiles(n, files); } catch (e) { notes[n] = ''; errs[n] = e.message; } finally { delete busy[n]; }
+  render(); refresh();
 }
-document.addEventListener('change', ev => { if (ev.target.dataset?.a === 'upload') { saveVals(); uploadTo(ev.target.closest('.card'), [...ev.target.files]); } });
-document.addEventListener('dragover', ev => { const c = ev.target.closest?.('.card[data-n]'); if (c) { ev.preventDefault(); c.classList.add('drop'); } });
+$('#picker').addEventListener('change', ev => { const files = [...ev.target.files]; ev.target.value = ''; const n = pickFor; pickFor = null; uploadTo(n, files); });
+// Dropping a file outside a card must not make the browser navigate away to it.
+document.addEventListener('dragover', ev => { ev.preventDefault(); const c = ev.target.closest?.('.card[data-n]'); if (c) c.classList.add('drop'); });
 document.addEventListener('dragleave', ev => { const c = ev.target.closest?.('.card[data-n]'); if (c && !c.contains(ev.relatedTarget)) c.classList.remove('drop'); });
 document.addEventListener('drop', ev => {
+  ev.preventDefault();
   const c = ev.target.closest?.('.card[data-n]'); if (!c) return;
-  ev.preventDefault(); c.classList.remove('drop'); saveVals();
-  if (ev.dataTransfer.files.length) uploadTo(c, [...ev.dataTransfer.files]);
+  c.classList.remove('drop'); saveVals();
+  if (ev.dataTransfer.files.length) uploadTo(c.dataset.n, [...ev.dataTransfer.files]);
 });
 document.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.dataset?.a === 'text') ev.target.closest('.card').querySelector('[data-a=send]').click(); });
 $('#create').onclick = async () => {

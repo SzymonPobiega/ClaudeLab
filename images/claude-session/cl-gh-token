@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Prints the GitHub token to use for a repository ("owner/name", optional).
+# CL_GH_TOKENS maps patterns to environment variables holding tokens: "Owner/repo=VAR Owner/*=VAR *=VAR".
+# The most specific pattern wins (exact repo, then owner/*, then *). Without a map, GH_TOKEN is used.
+repo="${1,,}"; repo="${repo%.git}"; owner="${repo%%/*}"
+best=""; rank=0
+for e in ${CL_GH_TOKENS:-}; do
+  pat="${e%%=*}"; var="${e#*=}"; p="${pat,,}"
+  if [ -n "$repo" ] && [ "$p" = "$repo" ]; then r=3
+  elif [ -n "$repo" ] && [ "$p" = "$owner/*" ]; then r=2
+  elif [ "$p" = "*" ]; then r=1
+  else continue; fi
+  if [ "$r" -gt "$rank" ]; then rank=$r; best="$var"; fi
+done
+if [ -n "$best" ]; then printf '%s' "${!best:-}"; else printf '%s' "${GH_TOKEN:-}"; fi

@@ -28,7 +28,7 @@ export const config = {
   // Manager ports used for web previews (also published by the gateway and by tailscale serve).
   previewPorts: env.PREVIEW_PORTS || '9001-9010',
   // Largest accepted file upload.
-  uploadLimitBytes: int(env.UPLOAD_LIMIT_MB, 200) * 1024 * 1024,
+  uploadLimitBytes: int(env.UPLOAD_LIMIT_MB, 4096) * 1024 * 1024,
   reconcileIntervalMs: int(env.RECONCILE_INTERVAL_MS, 15000),
 
   // Auth

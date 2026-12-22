@@ -59,3 +59,13 @@ test('authorize: tailscale allowlist', () => {
   assert.equal(authorize(req({ 'tailscale-user-login': 'me@example.com' }), o).ok, true);
   assert.equal(authorize(req({ 'tailscale-user-login': 'other@example.com' }), o).status, 403);
 });
+
+test('github_tokens maps repositories to tokens, github_token is shorthand for "*"', () => {
+  const d = { cpus: 1, memory: '1g', dindCpus: 1, dindMemory: '1g' };
+  const t = normalizeTemplate('x', { github_token: 'public', github_tokens: { 'Particular/secret-repo': 'particular' } }, d);
+  assert.deepEqual(t.githubTokens, { 'Particular/secret-repo': 'particular', '*': 'public' });
+  assert.equal(t.githubToken, 'public');
+  assert.throws(() => normalizeTemplate('x', { github_tokens: { 'Particular': 'p' } }, d), TemplateError);
+  assert.throws(() => normalizeTemplate('x', { github_tokens: { '*': '../x' } }, d), TemplateError);
+  assert.throws(() => normalizeTemplate('x', { github_tokens: ['p'] }, d), TemplateError);
+});

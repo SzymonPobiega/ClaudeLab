@@ -67,6 +67,24 @@ function header({ name, size = 0, type = '0', mode = 0o644, uid = 1000, gid = 10
 }
 
 /**
+ * Same archive as tarFile, but streams the file body from `source` (e.g. the HTTP request) instead of holding it
+ * in memory. `size` must be the exact byte count; a source that ends early or runs long is an error.
+ */
+export async function* tarStream(segs, source, size, { mode = 0o644 } = {}) {
+  for (let i = 1; i < segs.length; i++) yield header({ name: segs.slice(0, i).join('/') + '/', type: '5', mode: 0o755 });
+  yield header({ name: segs.join('/'), size, mode });
+  let n = 0;
+  for await (const chunk of source) {
+    n += chunk.length;
+    if (n > size) throw new PathError('upload is larger than its Content-Length');
+    yield chunk;
+  }
+  if (n !== size) throw new PathError(`upload ended after ${n} of ${size} bytes`);
+  const pad = (512 - (size % 512)) % 512;
+  yield Buffer.alloc(pad + 1024);
+}
+
+/**
  * Tar archive with the parent directories of `segs` (owned by uid 1000) and one file.
  * Extracted at /workspace, it produces /workspace/<segs...>.
  */
