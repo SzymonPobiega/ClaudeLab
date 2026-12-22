@@ -10,10 +10,14 @@ CL_PROFILE="${CL_PROFILE:-open}"
 CL_REPO="${CL_REPO:-}"
 CL_BRANCH="${CL_BRANCH:-}"
 CL_SUDO="${CL_SUDO:-0}"
+CL_REPOS="${CL_REPOS:-}"   # extra repositories from the template, one "repo|branch|folder" per line
+CL_CONTEXT="${CL_CONTEXT:-}"
 
 repo_dir_name() { local r="${1%.git}"; echo "${r##*/}"; }
 if [ -n "$CL_REPO" ]; then
   export CL_WORKDIR="/workspace/$(repo_dir_name "$CL_REPO")"
+elif [ -n "$CL_REPOS" ]; then
+  export CL_WORKDIR="/workspace"   # several repositories and no main one: start where all of them are visible
 else
   export CL_WORKDIR="/workspace/${CL_SESSION}"
 fi
@@ -43,6 +47,20 @@ if [ -n "${DOCKER_HOST:-}" ]; then
 else
   DOCKER_LINE="- There is no Docker engine in this session."
 fi
+REPOS_LINE=""
+if [ -n "$CL_REPOS" ]; then
+  REPOS_LINE="- Repositories cloned for this session (when it was created; pull them yourself if you need newer commits):"
+  while IFS='|' read -r r b f; do
+    [ -n "$r" ] && REPOS_LINE="${REPOS_LINE}
+  - /workspace/${f}: ${r}${b:+ (branch ${b})}"
+  done <<< "$CL_REPOS"
+  REPOS_LINE="${REPOS_LINE}
+  If one of them is missing, its clone failed: see /workspace/.claude-lab/clone.log."
+fi
+CONTEXT_BLOCK=""
+[ -n "$CL_CONTEXT" ] && CONTEXT_BLOCK="
+Context for this session, from the user:
+${CL_CONTEXT}"
 cat > /etc/cl-system-prompt.md <<EOF
 You are running inside an isolated claude-lab session container named "${CL_SESSION}".
 - You have full control of this container; permission prompts are disabled. The container has no access to the home LAN.
@@ -55,7 +73,9 @@ ${DOCKER_LINE}
   For a port published by a container on the Docker engine, use "cl-preview <port> --docker". "cl-preview --list" shows open previews. Hot reload works through previews.
 - Files the user uploads land in /workspace/uploads/ unless they say otherwise. The user can also clone extra repositories into /workspace/<folder>.
 - The user can attach service containers (e.g. SQL Server, RabbitMQ) to this session. Attached services and how to use them are described in /workspace/.claude-lab/services.md; you are also told when that list changes.
+${REPOS_LINE}
 ${CL_EXTRA_INSTRUCTIONS:-}
+${CONTEXT_BLOCK}
 EOF
 chmod 0644 /etc/cl-system-prompt.md
 
@@ -114,6 +134,21 @@ as_claude bash -euo pipefail -c '
       *)           url="https://github.com/$CL_REPO.git" ;;
     esac
     git clone ${CL_BRANCH:+--branch "$CL_BRANCH"} "$url" "$CL_WORKDIR"
+  fi
+  # Extra repositories: cloned once (a folder that already exists is left alone). A failure is logged, not fatal.
+  if [ -n "${CL_REPOS:-}" ]; then
+    mkdir -p /workspace/.claude-lab
+    while IFS="|" read -r r b f; do
+      [ -n "$r" ] || continue
+      d="/workspace/$f"
+      [ -e "$d" ] && continue
+      case "$r" in http*|git@*) u="$r" ;; *) u="https://github.com/$r.git" ;; esac
+      echo "[cl-entrypoint] cloning $r into $d"
+      if ! GIT_TERMINAL_PROMPT=0 git clone ${b:+--branch "$b"} "$u" "$d" >/tmp/clone.out 2>&1; then
+        { echo "$(date -Is) clone of $r into $d failed:"; tail -5 /tmp/clone.out; } | tee -a /workspace/.claude-lab/clone.log
+        rm -rf "$d"
+      fi
+    done <<< "$CL_REPOS"
   fi
   mkdir -p "$CL_WORKDIR"
 '

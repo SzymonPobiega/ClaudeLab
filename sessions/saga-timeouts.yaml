@@ -1,0 +1,24 @@
+# Saga timeouts: editing, rescheduling and cancelling timeouts, from the saga API and from ServicePulse.
+# Network, Docker engine and tokens (Particular/Platform -> particular) come from public-repo.yaml.
+extends: public-repo
+resources: { cpus: 8, memory: 16g }       # ServiceControl and ServicePulse builds are heavy
+description: Saga timeouts (NServiceBus, ServiceControl, ServicePulse, Platform)
+repos:
+  - Particular/NServiceBus
+  - Particular/ServiceControl
+  - Particular/ServicePulse
+  - Particular/Platform
+instructions: |
+  - Particular/Platform is a private repository. Do not copy its contents (ADRs, internal notes) into the public
+    repositories, their issues or pull requests; refer to a decision by its title instead.
+context: |
+  We are implementing a mechanism for editing, rescheduling and cancelling saga timeouts, driven both from code
+  (an API used by the saga itself) and from the user interface in ServicePulse.
+  - /workspace/NServiceBus: the saga and timeout API.
+  - /workspace/ServiceControl: the back end ServicePulse talks to.
+  - /workspace/ServicePulse: the user interface.
+  - /workspace/Platform: its engineering-context folder holds our ADRs for decisions that span multiple
+    repositories. Read the relevant ones before designing, and propose a new ADR there for new cross-repository
+    decisions.
+  - The flow of work is managed in the GitHub project https://github.com/orgs/Particular/projects/461/views/3
+    (read it with: gh project item-list 461 --owner Particular).

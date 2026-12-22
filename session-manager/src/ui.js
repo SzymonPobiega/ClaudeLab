@@ -38,6 +38,7 @@ button.primary,.btn.primary{background:var(--accent);border-color:var(--accent);
       <input id="nm" placeholder="name (optional)" pattern="[a-z0-9-]+" class="grow">
       <input id="rp" placeholder="repo: owner/name (optional)" class="grow">
     </div>
+    <div class="muted" id="tplinfo" style="margin-top:6px"></div>
     <textarea id="pr" placeholder="Initial prompt (optional)" style="margin-top:8px"></textarea>
     <div class="row" style="margin-top:8px"><button class="primary" id="create">Create</button><span class="err" id="cerr"></span></div>
   </div>
@@ -221,9 +222,20 @@ $('#create').onclick = async () => {
   try { await api('/api/sessions', { method: 'POST', body: { template: $('#tpl').value, name: $('#nm').value || undefined, repo: $('#rp').value.trim() || undefined, prompt: $('#pr').value || undefined } }); $('#nm').value = ''; $('#rp').value = ''; $('#pr').value = ''; refresh(); }
   catch (e) { $('#cerr').textContent = e.message; } finally { $('#create').disabled = false; }
 };
-api('/api/templates').then(({ templates, errors }) => {
+let templates = [];
+const showTpl = () => {
+  const t = templates.find(x => x.id === $('#tpl').value);
+  const parts = [];
+  if (t?.repos?.length) parts.push('Clones ' + t.repos.map(r => r.repo + (r.branch ? '@' + r.branch : '') + ' → /workspace/' + r.folder).join(', '));
+  if (t?.context) parts.push('Context: ' + t.context.split('\\n')[0].slice(0, 120) + (t.context.length > 120 || t.context.includes('\\n') ? '…' : ''));
+  $('#tplinfo').textContent = parts.join(' · ');
+};
+$('#tpl').addEventListener('change', showTpl);
+api('/api/templates').then(r => {
+  templates = r.templates; const errors = r.errors;
   $('#tpl').innerHTML = templates.map(t => '<option value="' + esc(t.id) + '">' + esc(t.id) + (t.description ? ' – ' + esc(t.description) : '') + '</option>').join('');
   if (errors.length) $('#cerr').textContent = 'Template errors: ' + errors.join('; ');
+  showTpl();
 });
 refresh(); setInterval(refresh, 4000);
 </script></body></html>`;

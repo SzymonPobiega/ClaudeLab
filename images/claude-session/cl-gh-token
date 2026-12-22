@@ -1,12 +1,20 @@
 #!/usr/bin/env bash
-# Prints the GitHub token to use for a repository ("owner/name", optional).
+# Prints the GitHub token to use for a repository ("owner/name"), an owner ("owner", for org-level commands such as
+# "gh project --owner X"), or nothing.
 # CL_GH_TOKENS maps patterns to environment variables holding tokens: "Owner/repo=VAR Owner/*=VAR *=VAR".
-# The most specific pattern wins (exact repo, then owner/*, then *). Without a map, GH_TOKEN is used.
+# The most specific pattern wins (exact repo, then owner/*, then *). For an owner: owner/*, then the token of any
+# repository of that owner, then *. Without a map, GH_TOKEN is used.
 repo="${1,,}"; repo="${repo%.git}"; owner="${repo%%/*}"
+only_owner=""; case "$repo" in */*) ;; ?*) only_owner=1 ;; esac
 best=""; rank=0
 for e in ${CL_GH_TOKENS:-}; do
   pat="${e%%=*}"; var="${e#*=}"; p="${pat,,}"
-  if [ -n "$repo" ] && [ "$p" = "$repo" ]; then r=3
+  if [ -n "$only_owner" ]; then
+    if [ "$p" = "$owner/*" ]; then r=3
+    elif [ "${p%%/*}" = "$owner" ]; then r=2
+    elif [ "$p" = "*" ]; then r=1
+    else continue; fi
+  elif [ -n "$repo" ] && [ "$p" = "$repo" ]; then r=3
   elif [ -n "$repo" ] && [ "$p" = "$owner/*" ]; then r=2
   elif [ "$p" = "*" ]; then r=1
   else continue; fi

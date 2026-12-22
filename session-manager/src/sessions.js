@@ -342,6 +342,8 @@ export class SessionManager {
       CL_REMOTE_CONTROL: t.remoteControl ? '1' : '0',
       CL_INITIAL_PROMPT: prompt || t.prompt,
       CL_EXTRA_INSTRUCTIONS: t.instructions,
+      CL_CONTEXT: t.context,
+      CL_REPOS: t.repos.map(r => [r.repo, r.branch, r.folder].join('|')).join('\n'),
       CL_ALLOW_DOMAINS: t.allowDomains.join(' '),
       // Empty: the session uses the GitHub token owner's noreply address (see the entrypoint).
       CL_GIT_NAME: t.git.name || '',

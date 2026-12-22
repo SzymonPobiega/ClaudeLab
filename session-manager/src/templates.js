@@ -24,6 +24,10 @@ export function normalizeTemplate(id, raw, defaults) {
     remoteControl: raw.remote_control ?? true,
     prompt: raw.prompt || '',
     instructions: raw.instructions || '',
+    // Free text for Claude: where things are, conventions, ... (added to the system prompt with instructions).
+    context: raw.context || '',
+    // Extra repositories cloned into /workspace/<folder> when the session is created.
+    repos: raw.repos ?? [],
     allowDomains: raw.allow_domains || [],
     services: raw.services || [],
     // Extra environment: plain values, and values read from files in secrets/ at session creation.
@@ -55,6 +59,21 @@ export function normalizeTemplate(id, raw, defaults) {
     if (!/^[\w.-]+$/.test(String(name))) throw new TemplateError(`${id}: github_tokens["${pat}"] must be a secret name`);
   }
   t.githubToken = t.githubTokens['*'] ?? null;
+  if (!Array.isArray(t.repos)) throw new TemplateError(`${id}: repos must be a list`);
+  t.repos = t.repos.map(r => {
+    const e = typeof r === 'string' ? { repo: r } : (r && typeof r === 'object' ? r : {});
+    const repo = String(e.repo || '').trim();
+    if (!/^([\w.-]+\/[\w.-]+|https:\/\/\S+|git@\S+)$/.test(repo)) throw new TemplateError(`${id}: repos entry "${repo || JSON.stringify(r)}" must be owner/name or a git URL`);
+    const branch = String(e.branch || '');
+    if (branch && !/^[\w][\w./-]*$/.test(branch)) throw new TemplateError(`${id}: repos entry ${repo}: invalid branch`);
+    const folder = String(e.folder || repo.replace(/\.git$/, '').split(/[/:]/).pop());
+    if (!/^[\w.-]+$/.test(folder) || /^\.+$/.test(folder)) throw new TemplateError(`${id}: repos entry ${repo}: folder must be a single folder name`);
+    return { repo, branch, folder };
+  });
+  const folders = t.repos.map(r => r.folder);
+  const dup = folders.find((f, i) => folders.indexOf(f) !== i);
+  if (dup) throw new TemplateError(`${id}: two repos use the folder "${dup}"`);
+  if (typeof t.context !== 'string' || typeof t.instructions !== 'string') throw new TemplateError(`${id}: instructions and context must be text`);
   for (const [k, r] of [['resources', t.resources], ['dind_resources', t.dindResources]]) {
     if (!(r.cpus > 0)) throw new TemplateError(`${id}: ${k}.cpus must be > 0`);
     if (!MEMORY_RE.test(r.memory)) throw new TemplateError(`${id}: ${k}.memory must look like 8g or 512m`);
@@ -79,16 +98,41 @@ export function normalizeTemplate(id, raw, defaults) {
   return t;
 }
 
+const MERGED_MAPS = ['github_tokens', 'env', 'secret_env', 'lan_hosts', 'git', 'resources', 'dind_resources'];
+const JOINED_TEXT = ['instructions', 'context'];
+
+/**
+ * Resolves "extends: <template>" (a chain of them, too). The child's settings win; mappings (github_tokens, env,
+ * secret_env, lan_hosts, git, resources) are merged; instructions and context are joined, the parent's first, so a
+ * child cannot drop the rules of a locked-down parent. name_prefix is not inherited.
+ */
+export function resolveExtends(id, raws, seen = []) {
+  const raw = raws.get(id);
+  if (!raw || typeof raw !== 'object') throw new TemplateError(`${seen.length ? seen[seen.length - 1] : id}: extends unknown template "${id}"`);
+  if (!raw.extends) return raw;
+  if (seen.includes(id) || raw.extends === id) throw new TemplateError(`${id}: extends loop (${[...seen, id, raw.extends].join(' -> ')})`);
+  const parent = { ...resolveExtends(String(raw.extends), raws, [...seen, id]) };
+  delete parent.name_prefix;
+  const out = { ...parent, ...raw };
+  delete out.extends;
+  for (const k of MERGED_MAPS) if (parent[k] || raw[k]) out[k] = { ...(parent[k] || {}), ...(raw[k] || {}) };
+  for (const k of JOINED_TEXT) out[k] = [parent[k], raw[k]].filter(Boolean).map(s => String(s).trimEnd()).join('\n');
+  return out;
+}
+
 export function loadTemplates(dir, defaults) {
   const templates = new Map();
   const errors = [];
   let files = [];
   try { files = fs.readdirSync(dir).filter(f => /\.ya?ml$/.test(f)); } catch (e) { errors.push(`cannot read ${dir}: ${e.message}`); }
+  const raws = new Map();
   for (const f of files.sort()) {
     const id = f.replace(/\.ya?ml$/, '');
+    try { raws.set(id, YAML.parse(fs.readFileSync(path.join(dir, f), 'utf8'))); } catch (e) { errors.push(`${id}: ${e.message}`); }
+  }
+  for (const id of raws.keys()) {
     try {
-      const raw = YAML.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
-      templates.set(id, normalizeTemplate(id, raw, defaults));
+      templates.set(id, normalizeTemplate(id, resolveExtends(id, raws), defaults));
     } catch (e) {
       errors.push(e instanceof TemplateError ? e.message : `${id}: ${e.message}`);
     }

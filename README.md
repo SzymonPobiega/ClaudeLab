@@ -177,11 +177,37 @@ model: ""                   # e.g. opus; default = account default
 remote_control: true
 prompt: ""                  # initial prompt
 instructions: ""            # appended to Claude's system prompt
+context: ""                 # free text for Claude (where things are, conventions); added to the system prompt
+repos: []                   # extra repositories cloned when the session is created (see below)
 resources: { cpus: 4, memory: 8g }
 dind_resources: { cpus: 4, memory: 8g }
 ```
 
 Templates are re-read every few seconds; no restart needed.
+
+**Work profiles**: a template can set up a kind of work, not just a security level. `extends:` takes everything
+from another template, `repos:` clones several repositories, and `context:` tells Claude where to find things:
+
+```yaml
+# sessions/docs.yaml
+extends: public-repo           # network, Docker, tokens, resources from public-repo.yaml
+description: Docs site work
+repos:
+  - Particular/docs.particular.net                 # -> /workspace/docs.particular.net
+  - { repo: Particular/DocsEngine, branch: main, folder: engine }
+context: |
+  The docs site is in /workspace/docs.particular.net; Markdown pages are under nservicebus/ and transports/.
+  The build engine is in /workspace/engine; run it with ...
+```
+
+- With `extends`, the child's settings win; `github_tokens`, `env`, `secret_env`, `lan_hosts`, `git` and resource
+  settings are merged; `instructions` and `context` are joined (the parent's first, so a profile built on
+  `private-repo` keeps its rules). `name_prefix` is not inherited (it defaults to the file name).
+- `repos` entries are `owner/name`, a git URL, or `{repo, branch, folder}`. They are cloned once, when the session
+  first starts, with the session's tokens; a folder that already exists is left alone, and a failed clone is
+  logged to `/workspace/.claude-lab/clone.log` without stopping the session. Claude is told the list.
+- Claude starts in the main repository (`repo`) if there is one, otherwise in `/workspace`.
+- The web UI shows what the chosen template clones under *New session*.
 
 ## API
 

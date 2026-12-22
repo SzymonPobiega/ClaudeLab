@@ -69,3 +69,35 @@ test('github_tokens maps repositories to tokens, github_token is shorthand for "
   assert.throws(() => normalizeTemplate('x', { github_tokens: { '*': '../x' } }, d), TemplateError);
   assert.throws(() => normalizeTemplate('x', { github_tokens: ['p'] }, d), TemplateError);
 });
+
+test('template repos and context', () => {
+  const t = normalizeTemplate('x', { repos: ['Particular/docs.particular.net', { repo: 'a/b', branch: 'dev', folder: 'bee' }, 'https://github.com/c/d.git'], context: 'Docs are in docs/' }, defaults);
+  assert.deepEqual(t.repos, [
+    { repo: 'Particular/docs.particular.net', branch: '', folder: 'docs.particular.net' },
+    { repo: 'a/b', branch: 'dev', folder: 'bee' },
+    { repo: 'https://github.com/c/d.git', branch: '', folder: 'd' },
+  ]);
+  assert.equal(t.context, 'Docs are in docs/');
+  assert.throws(() => normalizeTemplate('x', { repos: 'a/b' }, defaults), /must be a list/);
+  assert.throws(() => normalizeTemplate('x', { repos: ['not a repo'] }, defaults), /owner\/name/);
+  assert.throws(() => normalizeTemplate('x', { repos: [{ repo: 'a/b', folder: '../x' }] }, defaults), /single folder/);
+  assert.throws(() => normalizeTemplate('x', { repos: ['a/b', 'c/b'] }, defaults), /folder "b"/);
+});
+
+test('template extends', async () => {
+  const { resolveExtends } = await import('../src/templates.js');
+  const raws = new Map(Object.entries({
+    base: { profile: 'locked', name_prefix: 'base', github_tokens: { '*': 'p' }, instructions: '- never leak', docker: false },
+    docs: { extends: 'base', github_tokens: { 'o/r': 'q' }, instructions: '- drafts only', context: 'see docs/', repos: ['o/r'] },
+    loop1: { extends: 'loop2' }, loop2: { extends: 'loop1' }, orphan: { extends: 'nope' },
+  }));
+  const t = normalizeTemplate('docs', resolveExtends('docs', raws), defaults);
+  assert.equal(t.profile, 'locked');
+  assert.equal(t.docker, false);
+  assert.equal(t.namePrefix, 'docs');
+  assert.deepEqual(t.githubTokens, { '*': 'p', 'o/r': 'q' });
+  assert.equal(t.instructions, '- never leak\n- drafts only');
+  assert.equal(t.repos[0].folder, 'r');
+  assert.throws(() => resolveExtends('loop1', raws), /loop/);
+  assert.throws(() => resolveExtends('orphan', raws), /unknown template "nope"/);
+});
