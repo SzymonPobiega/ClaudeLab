@@ -22,6 +22,8 @@ export function normalizeTemplate(id, raw, defaults) {
     sudo: raw.sudo ?? false,
     model: raw.model || '',
     remoteControl: raw.remote_control ?? true,
+    // false: no phone notifications for sessions of this template (the events and entities still exist, e.g. for HA scripts that talk to the session).
+    notify: raw.notify ?? true,
     prompt: raw.prompt || '',
     instructions: raw.instructions || '',
     // Free text for Claude: where things are, conventions, ... (added to the system prompt with instructions).

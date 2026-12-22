@@ -81,7 +81,7 @@ export class SessionManager {
     const labels = { [`${LABEL}.session`]: name, [`${LABEL}.template`]: t.id };
     this.busy.add(name);
     this.store.upsert(name, {
-      template: t.id, repo: repo || t.repo, profile: t.profile, docker: t.docker,
+      template: t.id, repo: repo || t.repo, profile: t.profile, docker: t.docker, notify: t.notify,
       status: 'starting', container: 'creating', needsAttention: false, hookToken: env.hookToken,
       lastMessage: '', lastPrompt: prompt || t.prompt || '', branch: '', prs: [],
     });

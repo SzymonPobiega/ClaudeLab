@@ -38,7 +38,11 @@ const notify = {
   mode: 'parallel',
   max: 20,
   triggers: [{ trigger: 'mqtt', topic: 'claude-lab/s/+/event' }],
-  conditions: [{ condition: 'template', value_template: "{{ trigger.payload_json is defined and trigger.payload_json.event_type in ['turn_finished', 'needs_input', 'turn_failed', 'pr_opened'] }}" }],
+  conditions: [
+    { condition: 'template', value_template: "{{ trigger.payload_json is defined and trigger.payload_json.event_type in ['turn_finished', 'needs_input', 'turn_failed', 'pr_opened'] }}" },
+    // template option "notify: false": the session is driven by a script/card, no phone notifications (events and entities stay)
+    { condition: 'template', value_template: "{{ state_attr('sensor.claude_lab_' ~ (trigger.topic.split('/')[2] | replace('-', '_')) ~ '_status', 'notify') != false }}" },
+  ],
   actions: [
     { variables: {
         name: NAME,

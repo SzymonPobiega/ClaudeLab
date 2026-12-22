@@ -175,6 +175,7 @@ services: []                # services.yaml ids attached at creation, e.g. [rabb
 sudo: false                 # passwordless sudo (apt-get) inside the session
 model: ""                   # e.g. opus; default = account default
 remote_control: true
+notify: true                # false: no phone notifications for this session (events and entities stay, for scripts that drive it)
 prompt: ""                  # initial prompt
 instructions: ""            # appended to Claude's system prompt
 context: ""                 # free text for Claude (where things are, conventions); added to the system prompt

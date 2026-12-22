@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadTemplates, normalizeTemplate, parseMemory, TemplateError } from '../src/templates.js';
+import { loadTemplates, normalizeTemplate, parseMemory, resolveExtends, TemplateError } from '../src/templates.js';
 import { authorize } from '../src/auth.js';
 
 const defaults = { cpus: 4, memory: '8g', dindCpus: 4, dindMemory: '8g' };
@@ -100,4 +100,12 @@ test('template extends', async () => {
   assert.equal(t.repos[0].folder, 'r');
   assert.throws(() => resolveExtends('loop1', raws), /loop/);
   assert.throws(() => resolveExtends('orphan', raws), /unknown template "nope"/);
+});
+
+test('notify option: on by default, off per template, inherited through extends', () => {
+  assert.equal(normalizeTemplate('x', { repo: 'a/b' }, defaults).notify, true);
+  assert.equal(normalizeTemplate('x', { repo: 'a/b', notify: false }, defaults).notify, false);
+  const raws = new Map(Object.entries({ base: { repo: 'a/b', notify: false }, child: { extends: 'base' }, over: { extends: 'base', notify: true } }));
+  assert.equal(normalizeTemplate('child', resolveExtends('child', raws), defaults).notify, false);
+  assert.equal(normalizeTemplate('over', resolveExtends('over', raws), defaults).notify, true);
 });
