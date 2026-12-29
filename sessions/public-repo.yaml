@@ -11,6 +11,8 @@ github_tokens:
   Particular/ParticularTools: particular
   Particular/DocsEngine: particular
   Particular/Platform: particular
+  Particular/internal-data: particular
+  Particular/InternalAutomation: particular
 remote_control: true
 services: []                   # services.yaml entries to attach at creation, e.g. [rabbitmq]
 # Commits use the token owner's GitHub noreply address unless git.name / git.email are set here.
